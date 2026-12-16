@@ -1,0 +1,34 @@
+{
+  "units": {
+    "spearman": {
+      "model": "spearman.fbx",
+      "scale": 0.01,
+      "weapon": "spear",
+      "tint": [],
+      "animations": {
+        "idle": "spearman-idle.fbx",
+        "walk": "spearman-walk.fbx",
+        "run": "spearman-run.fbx",
+        "attack": "spearman-attack.fbx",
+        "hit": "spearman-hit.fbx",
+        "death": "spearman-death.fbx",
+        "victory": "spearman-victory.fbx"
+      }
+    },
+    "archer": {
+      "model": "archer.fbx",
+      "scale": 0.01,
+      "weapon": "bow",
+      "tint": [],
+      "animations": {
+        "idle": "archer-idle.fbx",
+        "walk": "archer-walk.fbx",
+        "run": "archer-run.fbx",
+        "attack": "archer-attack.fbx",
+        "hit": "archer-hit.fbx",
+        "death": "archer-death.fbx",
+        "victory": "archer-victory.fbx"
+      }
+    }
+  }
+}

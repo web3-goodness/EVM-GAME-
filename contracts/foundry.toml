@@ -1,0 +1,32 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib", "lib/snekmate/src"]
+skip = ["lib/snekmate/**"]
+test = "test"
+script = "script"
+solc_version = "0.8.28"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+fs_permissions = [{ access = "write", path = "../web/src/config/deployments" }, { access = "read", path = "./huff-out" }, { access = "read", path = "./out" }]
+remappings = [
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "forge-std/=lib/forge-std/src/",
+]
+
+[fuzz]
+runs = 512
+
+[rpc_endpoints]
+base_sepolia = "https://sepolia.base.org"
+base = "https://mainnet.base.org"
+
+[fmt]
+line_length = 110
+
+[vyper]
+path = ".venv/Scripts/vyper.exe"
+
+[lint]
+lint_on_build = false

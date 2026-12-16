@@ -1,0 +1,16 @@
+# Foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/*/31337/
+contracts/broadcast/**/dry-run/
+
+# Secrets
+.env
+*.key
+
+# Node
+node_modules/
+web/dist/
+
+# Python venv for the Vyper compiler
+contracts/.venv/

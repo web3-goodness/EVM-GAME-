@@ -1,0 +1,479 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { newId } from "./auth.ts";
+
+export interface User {
+  id: string;
+  email: string;
+  username: string;
+  emailVerified: boolean;
+  displayName: string | null;
+  avatar: string | null;
+  country: string | null;
+  walletAddress: string | null;
+  introWars: number;
+  wins: number;
+  losses: number;
+  colonyUnlocked: boolean;
+  createdAt: number;
+}
+
+/** Raw database row (snake_case columns). */
+interface UserRow {
+  id: string;
+  email: string;
+  username: string;
+  password_hash: string;
+  email_verified: number;
+  display_name: string | null;
+  avatar: string | null;
+  country: string | null;
+  wallet_address: string | null;
+  intro_wars: number;
+  wins: number;
+  losses: number;
+  colony_unlocked: number;
+  created_at: number;
+}
+
+export type DuelOutcome = "win" | "loss" | "draw";
+
+export interface DuelProfile {
+  points: number;
+  xp: number;
+  level: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  gemsEarned: number;
+  /** matches left or given up in the last day */
+  leaves: number;
+}
+
+/** The hidden side of a duel profile: never sent to players. */
+export interface DuelRating {
+  mmr: number;
+  peak: number;
+  games: number;
+  /** current run: +n wins in a row, -n losses in a row */
+  streak: number;
+}
+
+interface DuelProfileRow {
+  user_id: string;
+  points: number;
+  xp: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  gems_earned: number;
+  mmr: number;
+  peak: number;
+  games: number;
+  streak: number;
+}
+
+/** Champion level from duel XP: 100 XP for level 2, then a little more for each level. */
+export const levelOfXp = (xp: number) => Math.floor(Math.sqrt(Math.max(0, xp) / 100)) + 1;
+
+const toDuelProfile = (r: DuelProfileRow, leaves: number): DuelProfile => ({
+  points: r.points,
+  xp: r.xp,
+  level: levelOfXp(r.xp),
+  wins: r.wins,
+  losses: r.losses,
+  draws: r.draws,
+  gemsEarned: r.gems_earned,
+  leaves,
+});
+
+export interface DuelMatchRecord {
+  id: string;
+  a: string;
+  b: string;
+  winner: string | null;
+  reason: string;
+  ticks: number;
+  aHp: number;
+  bHp: number;
+  startedAt: number;
+  endedAt: number;
+}
+
+export interface DuelRewardRecord {
+  userId: string;
+  outcome: DuelOutcome;
+  points: number;
+  xp: number;
+  gems: number;
+  note: string | null;
+  /** new hidden rating after this match (omitted: unchanged) */
+  mmr?: number;
+}
+
+export class TakenError extends Error {
+  constructor(public readonly field: "email" | "username") {
+    super(`${field} already in use`);
+  }
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  email_lower TEXT NOT NULL UNIQUE,
+  username TEXT NOT NULL,
+  username_lower TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  email_verified INTEGER NOT NULL DEFAULT 0,
+  display_name TEXT,
+  avatar TEXT,
+  country TEXT,
+  wallet_address TEXT,
+  intro_wars INTEGER NOT NULL DEFAULT 0,
+  wins INTEGER NOT NULL DEFAULT 0,
+  losses INTEGER NOT NULL DEFAULT 0,
+  colony_unlocked INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS duel_profiles (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  points INTEGER NOT NULL DEFAULT 0,
+  xp INTEGER NOT NULL DEFAULT 0,
+  wins INTEGER NOT NULL DEFAULT 0,
+  losses INTEGER NOT NULL DEFAULT 0,
+  draws INTEGER NOT NULL DEFAULT 0,
+  gems_earned INTEGER NOT NULL DEFAULT 0,
+  mmr REAL NOT NULL DEFAULT 1000,
+  peak REAL NOT NULL DEFAULT 1000,
+  games INTEGER NOT NULL DEFAULT 0,
+  streak INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS duel_matches (
+  id TEXT PRIMARY KEY,
+  a_user TEXT NOT NULL REFERENCES users(id),
+  b_user TEXT NOT NULL REFERENCES users(id),
+  winner TEXT,
+  reason TEXT NOT NULL,
+  ticks INTEGER NOT NULL,
+  a_hp REAL NOT NULL,
+  b_hp REAL NOT NULL,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS duel_matches_ended ON duel_matches(ended_at);
+CREATE TABLE IF NOT EXISTS duel_rewards (
+  match_id TEXT NOT NULL REFERENCES duel_matches(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  outcome TEXT NOT NULL,
+  points INTEGER NOT NULL,
+  xp INTEGER NOT NULL,
+  gems INTEGER NOT NULL,
+  gem_status TEXT NOT NULL,
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (match_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS email_tokens (
+  code TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  expires_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, code)
+);
+`;
+
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const EMAIL_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+const toUser = (r: UserRow): User => ({
+  id: r.id,
+  email: r.email,
+  username: r.username,
+  emailVerified: r.email_verified === 1,
+  displayName: r.display_name,
+  avatar: r.avatar,
+  country: r.country,
+  walletAddress: r.wallet_address,
+  introWars: r.intro_wars,
+  wins: r.wins,
+  losses: r.losses,
+  colonyUnlocked: r.colony_unlocked === 1,
+  createdAt: r.created_at,
+});
+
+/** All data access in one place so the storage engine can be swapped (e.g. for Postgres) without touching routes. */
+export class Store {
+  private db: DatabaseSync;
+
+  constructor(file = ":memory:") {
+    if (file !== ":memory:") fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+    this.db = new DatabaseSync(file);
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+    this.db.exec(SCHEMA);
+    this.migrate();
+  }
+
+  /** Additive migrations for databases created before a column existed. */
+  private migrate() {
+    const cols = (this.db.prepare("PRAGMA table_info(users)").all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes("wallet_enc")) this.db.exec("ALTER TABLE users ADD COLUMN wallet_enc TEXT");
+    const dcols = (this.db.prepare("PRAGMA table_info(duel_profiles)").all() as { name: string }[]).map((c) => c.name);
+    for (const [col, def] of [["mmr", "REAL NOT NULL DEFAULT 1000"], ["peak", "REAL NOT NULL DEFAULT 1000"], ["games", "INTEGER NOT NULL DEFAULT 0"], ["streak", "INTEGER NOT NULL DEFAULT 0"]])
+      if (!dcols.includes(col)) this.db.exec(`ALTER TABLE duel_profiles ADD COLUMN ${col} ${def}`);
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  createUser(args: { email: string; username: string; passwordHash: string; now?: number }): User {
+    const id = newId();
+    const email = args.email.trim();
+    const username = args.username.trim();
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO users (id, email, email_lower, username, username_lower, password_hash, display_name, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(id, email, email.toLowerCase(), username, username.toLowerCase(), args.passwordHash, username, args.now ?? Date.now());
+    } catch (e) {
+      const msg = (e as Error).message;
+      if (msg.includes("email_lower")) throw new TakenError("email");
+      if (msg.includes("username_lower")) throw new TakenError("username");
+      throw e;
+    }
+    return this.getUserById(id)!;
+  }
+
+  private row(where: string, value: string): UserRow | undefined {
+    return this.db.prepare(`SELECT * FROM users WHERE ${where} = ?`).get(value) as UserRow | undefined;
+  }
+
+  getUserById(id: string): User | undefined {
+    const r = this.row("id", id);
+    return r && toUser(r);
+  }
+  getUserByEmail(email: string): User | undefined {
+    const r = this.row("email_lower", email.trim().toLowerCase());
+    return r && toUser(r);
+  }
+  getUserByUsername(username: string): User | undefined {
+    const r = this.row("username_lower", username.trim().toLowerCase());
+    return r && toUser(r);
+  }
+
+  /** Password hash by login identifier (email or username). Kept off the User object so it never leaks. */
+  passwordHashFor(identifier: string): { id: string; hash: string; emailVerified: boolean } | undefined {
+    const id = identifier.trim().toLowerCase();
+    const r = (this.row("email_lower", id) ?? this.row("username_lower", id)) as UserRow | undefined;
+    return r && { id: r.id, hash: r.password_hash, emailVerified: r.email_verified === 1 };
+  }
+
+  // -------------------------------------------------------- email verification
+
+  createEmailToken(userId: string, code: string, now = Date.now()) {
+    this.db.prepare("DELETE FROM email_tokens WHERE user_id = ?").run(userId);
+    this.db.prepare("INSERT INTO email_tokens (code, user_id, expires_at) VALUES (?, ?, ?)").run(code, userId, now + EMAIL_TOKEN_TTL_MS);
+  }
+
+  /** Verifies the code and marks the email verified. Returns true on success. */
+  verifyEmailToken(userId: string, code: string, now = Date.now()): boolean {
+    const row = this.db.prepare("SELECT expires_at FROM email_tokens WHERE user_id = ? AND code = ?").get(userId, code) as
+      | { expires_at: number }
+      | undefined;
+    if (!row || row.expires_at < now) return false;
+    this.db.prepare("DELETE FROM email_tokens WHERE user_id = ?").run(userId);
+    this.db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?").run(userId);
+    return true;
+  }
+
+  // -------------------------------------------------------- sessions
+
+  createSession(userId: string, token: string, now = Date.now()) {
+    this.db.prepare("INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(token, userId, now, now + SESSION_TTL_MS);
+  }
+
+  userForSession(token: string, now = Date.now()): User | undefined {
+    const row = this.db.prepare("SELECT user_id, expires_at FROM sessions WHERE token = ?").get(token) as
+      | { user_id: string; expires_at: number }
+      | undefined;
+    if (!row) return undefined;
+    if (row.expires_at < now) {
+      this.deleteSession(token);
+      return undefined;
+    }
+    return this.getUserById(row.user_id);
+  }
+
+  deleteSession(token: string) {
+    this.db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
+  }
+
+  // -------------------------------------------------------- profile & progress
+
+  updateProfile(userId: string, p: { displayName?: string; avatar?: string; country?: string | null }): User {
+    const cur = this.getUserById(userId);
+    if (!cur) throw new Error("No such user");
+    this.db
+      .prepare("UPDATE users SET display_name = ?, avatar = ?, country = ? WHERE id = ?")
+      .run(p.displayName ?? cur.displayName, p.avatar ?? cur.avatar, p.country === undefined ? cur.country : p.country, userId);
+    return this.getUserById(userId)!;
+  }
+
+  setWallet(userId: string, address: string): User {
+    this.db.prepare("UPDATE users SET wallet_address = ? WHERE id = ?").run(address, userId);
+    return this.getUserById(userId)!;
+  }
+
+  /** Stores a server-held (custodial) wallet: its public address and the encrypted key blob. */
+  setCustodialWallet(userId: string, address: string, enc: string): User {
+    this.db.prepare("UPDATE users SET wallet_address = ?, wallet_enc = ? WHERE id = ?").run(address, enc, userId);
+    return this.getUserById(userId)!;
+  }
+
+  /** The encrypted key blob for a user's custodial wallet. Never sent to the client. */
+  walletEncFor(userId: string): string | undefined {
+    const r = this.db.prepare("SELECT wallet_enc FROM users WHERE id = ?").get(userId) as { wallet_enc: string | null } | undefined;
+    return r?.wallet_enc ?? undefined;
+  }
+
+  // -------------------------------------------------------- champion duels (1v1)
+
+  private duelRow(userId: string): DuelProfileRow {
+    const r = this.db.prepare("SELECT * FROM duel_profiles WHERE user_id = ?").get(userId) as DuelProfileRow | undefined;
+    return r ?? { user_id: userId, points: 0, xp: 0, wins: 0, losses: 0, draws: 0, gems_earned: 0, mmr: 1000, peak: 1000, games: 0, streak: 0 };
+  }
+
+  duelProfile(userId: string, now = Date.now()): DuelProfile {
+    return toDuelProfile(this.duelRow(userId), this.duelLeavesSince(userId, now - 24 * 60 * 60 * 1000).n);
+  }
+
+  /** The hidden matchmaking rating. */
+  duelRating(userId: string): DuelRating {
+    const r = this.duelRow(userId);
+    return { mmr: r.mmr, peak: r.peak, games: r.games, streak: r.streak };
+  }
+
+  /** Matches this player lost by leaving or giving up since `since`, and when the last one was. */
+  duelLeavesSince(userId: string, since: number): { n: number; last: number } {
+    const r = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n, MAX(ended_at) AS last FROM duel_matches
+         WHERE reason = 'forfeit' AND ended_at >= ? AND (a_user = ? OR b_user = ?) AND winner IS NOT NULL AND winner != ?`,
+      )
+      .get(since, userId, userId, userId) as { n: number; last: number | null };
+    return { n: r.n, last: r.last ?? 0 };
+  }
+
+  /** Rewarded duel wins (that paid gems) for a player since `since`. */
+  duelGemWinsSince(userId: string, since: number): number {
+    const r = this.db
+      .prepare("SELECT COUNT(*) AS n FROM duel_rewards WHERE user_id = ? AND outcome = 'win' AND gems > 0 AND created_at >= ?")
+      .get(userId, since) as { n: number };
+    return r.n;
+  }
+
+  /** Duels the same two players have finished against each other since `since`. */
+  duelPairCountSince(a: string, b: string, since: number): number {
+    const r = this.db
+      .prepare("SELECT COUNT(*) AS n FROM duel_matches WHERE ended_at >= ? AND ((a_user = ? AND b_user = ?) OR (a_user = ? AND b_user = ?))")
+      .get(since, a, b, b, a) as { n: number };
+    return r.n;
+  }
+
+  /**
+   * Stores a finished duel and both players' rewards in one transaction. The (match, player) primary key makes a
+   * second attempt for the same match fail, so a match can never pay out twice. Returns false if already recorded.
+   */
+  recordDuel(m: DuelMatchRecord, rewards: DuelRewardRecord[]): boolean {
+    const exists = this.db.prepare("SELECT 1 FROM duel_matches WHERE id = ?").get(m.id);
+    if (exists) return false;
+    this.db.exec("BEGIN");
+    try {
+      this.db
+        .prepare("INSERT INTO duel_matches (id, a_user, b_user, winner, reason, ticks, a_hp, b_hp, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(m.id, m.a, m.b, m.winner, m.reason, m.ticks, m.aHp, m.bHp, m.startedAt, m.endedAt);
+      for (const r of rewards) {
+        this.db
+          .prepare("INSERT INTO duel_rewards (match_id, user_id, outcome, points, xp, gems, gem_status, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .run(m.id, r.userId, r.outcome, r.points, r.xp, r.gems, r.gems > 0 ? "pending" : "none", r.note, m.endedAt);
+        this.db.prepare("INSERT OR IGNORE INTO duel_profiles (user_id) VALUES (?)").run(r.userId);
+        this.db
+          .prepare(
+            `UPDATE duel_profiles SET points = MAX(0, points + ?), xp = xp + ?, wins = wins + ?, losses = losses + ?, draws = draws + ?
+             WHERE user_id = ?`,
+          )
+          .run(r.points, r.xp, r.outcome === "win" ? 1 : 0, r.outcome === "loss" ? 1 : 0, r.outcome === "draw" ? 1 : 0, r.userId);
+        if (r.mmr !== undefined && Number.isFinite(r.mmr)) {
+          const step = r.outcome === "win" ? 1 : r.outcome === "loss" ? -1 : 0;
+          this.db
+            .prepare(
+              `UPDATE duel_profiles SET mmr = ?, peak = MAX(peak, ?), games = games + 1,
+               streak = CASE WHEN ? = 0 THEN 0 WHEN ? > 0 THEN (CASE WHEN streak > 0 THEN streak + 1 ELSE 1 END)
+                             ELSE (CASE WHEN streak < 0 THEN streak - 1 ELSE -1 END) END
+               WHERE user_id = ?`,
+            )
+            .run(r.mmr, r.mmr, step, step, r.userId);
+        }
+      }
+      this.db.exec("COMMIT");
+      return true;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  /** Gem rewards still waiting to be minted on-chain. */
+  pendingDuelGems(): { matchId: string; userId: string; gems: number; wallet: string | null }[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT r.match_id, r.user_id, r.gems, u.wallet_address FROM duel_rewards r JOIN users u ON u.id = r.user_id
+           WHERE r.gem_status = 'pending' ORDER BY r.created_at`,
+        )
+        .all() as { match_id: string; user_id: string; gems: number; wallet_address: string | null }[]
+    ).map((r) => ({ matchId: r.match_id, userId: r.user_id, gems: r.gems, wallet: r.wallet_address }));
+  }
+
+  markDuelGems(matchId: string, userId: string, status: "minted" | "failed") {
+    const cur = this.db.prepare("SELECT gem_status, gems FROM duel_rewards WHERE match_id = ? AND user_id = ?").get(matchId, userId) as
+      | { gem_status: string; gems: number }
+      | undefined;
+    if (!cur || cur.gem_status === "minted") return;
+    this.db.prepare("UPDATE duel_rewards SET gem_status = ? WHERE match_id = ? AND user_id = ?").run(status, matchId, userId);
+    if (status === "minted") this.db.prepare("UPDATE duel_profiles SET gems_earned = gems_earned + ? WHERE user_id = ?").run(cur.gems, userId);
+  }
+
+  duelReward(matchId: string, userId: string): DuelRewardRecord & { gemStatus: string } | undefined {
+    const r = this.db.prepare("SELECT * FROM duel_rewards WHERE match_id = ? AND user_id = ?").get(matchId, userId) as
+      | { user_id: string; outcome: DuelOutcome; points: number; xp: number; gems: number; note: string | null; gem_status: string }
+      | undefined;
+    return r && { userId: r.user_id, outcome: r.outcome, points: r.points, xp: r.xp, gems: r.gems, note: r.note, gemStatus: r.gem_status };
+  }
+
+  duelLeaderboard(limit = 20): { username: string; displayName: string | null; avatar: string | null; points: number; wins: number; losses: number; xp: number }[] {
+    return this.db
+      .prepare(
+        `SELECT u.username, u.display_name AS displayName, u.avatar, p.points, p.wins, p.losses, p.xp FROM duel_profiles p
+         JOIN users u ON u.id = p.user_id ORDER BY p.points DESC, p.wins DESC LIMIT ?`,
+      )
+      .all(limit) as never;
+  }
+
+  /** Records an intro-war result; unlocks colony creation after the first one (win or loss). */
+  recordIntroWar(userId: string, won: boolean): User {
+    this.db
+      .prepare(`UPDATE users SET intro_wars = intro_wars + 1, wins = wins + ?, losses = losses + ?, colony_unlocked = 1 WHERE id = ?`)
+      .run(won ? 1 : 0, won ? 0 : 1, userId);
+    return this.getUserById(userId)!;
+  }
+}

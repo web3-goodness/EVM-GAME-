@@ -1,0 +1,57 @@
+/// @title InstantRandomness (Huff)
+/// @notice Same behaviour as InstantRandomness in Randomness.sol, written in raw EVM opcodes.
+///         requestSeed(requestId): seed = keccak256(abi.encode(prevrandao, timestamp, caller, requestId, ++nonce))
+///         then calls caller.fulfillSeed(requestId, seed), bubbling up any revert.
+/// @dev DEVELOPMENT / TESTNET ONLY, exactly like the Solidity version: on L2s the sequencer can influence
+///      prevrandao, and a same-transaction answer lets a contract wallet revert battles it dislikes.
+///      Mainnet must use an async VRF provider.
+///      Build: hnc -b src/huff/InstantRandomness.huff  (see script/build-huff.sh)
+
+#define function requestSeed(uint256) nonpayable returns ()
+#define function fulfillSeed(uint256, uint256) nonpayable returns ()
+
+#define constant NONCE_SLOT = FREE_STORAGE_POINTER()
+
+#define macro REQUEST_SEED() = takes (0) returns (0) {
+    // nonce = ++storage[NONCE_SLOT]
+    [NONCE_SLOT] sload 0x01 add          // [nonce]
+    dup1 [NONCE_SLOT] sstore             // [nonce]
+
+    // memory[0x00..0xa0] = abi.encode(prevrandao, timestamp, caller, requestId, nonce)
+    prevrandao 0x00 mstore               // [nonce]
+    timestamp 0x20 mstore                // [nonce]
+    caller 0x40 mstore                   // [nonce]
+    0x04 calldataload 0x60 mstore        // [nonce]
+    0x80 mstore                          // []
+    0xa0 0x00 sha3                       // [seed]
+
+    // memory[0x00..0x44] = fulfillSeed(requestId, seed)
+    __FUNC_SIG(fulfillSeed) 0xe0 shl     // [selector, seed]
+    0x00 mstore                          // [seed]
+    0x04 calldataload 0x04 mstore        // [seed]
+    0x24 mstore                          // []
+
+    // call(gas, caller, 0, 0x00, 0x44, 0x00, 0x00)
+    0x00 0x00 0x44 0x00 0x00 caller gas call   // [success]
+    ok jumpi
+
+    // bubble up the consumer's revert data
+    returndatasize 0x00 0x00 returndatacopy
+    returndatasize 0x00 revert
+
+    ok:
+        stop
+}
+
+#define macro MAIN() = takes (0) returns (0) {
+    callvalue iszero no_value jumpi
+    0x00 0x00 revert
+
+    no_value:
+        0x00 calldataload 0xe0 shr       // [selector]
+        __FUNC_SIG(requestSeed) eq request jumpi
+        0x00 0x00 revert
+
+    request:
+        REQUEST_SEED()
+}
