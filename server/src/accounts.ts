@@ -61,12 +61,18 @@ export function accountsRouter({ store, emailer, vault }: AccountsOptions): Rout
   const registerLimit = new RateLimiter(10, 60 * 60 * 1000); // 10 sign-ups / hour / IP
   const loginLimit = new RateLimiter(10, 15 * 60 * 1000); // 10 attempts / 15 min / IP
   const codeLimit = new RateLimiter(20, 15 * 60 * 1000); // verify + resend
+  const userCodeLimit = new RateLimiter(8, 15 * 60 * 1000); // wrong-code guesses per account, whatever the IP
 
   const sendCode = async (user: User) => {
     const code = sixDigitCode();
     store.createEmailToken(user.id, code);
-    await emailer.sendVerification(user.email, code);
-    return code;
+    try {
+      await emailer.sendVerification(user.email, code);
+      return { code, sent: true };
+    } catch (e) {
+      console.error(`Verification email to user ${user.id} failed: ${(e as Error).message}`);
+      return { code, sent: false };
+    }
   };
 
   // -------------------------------------------------------- register
@@ -87,11 +93,11 @@ export function accountsRouter({ store, emailer, vault }: AccountsOptions): Rout
     }
 
     user = ensureWallet(user);
-    const code = await sendCode(user);
+    const { code, sent } = await sendCode(user);
     const token = randomToken();
     store.createSession(user.id, token);
-    // In dev we return the code so the UI can show it; a real deployment emails it instead.
-    res.status(201).json({ token, user: publicUser(user), ...(emailer.dev ? { devCode: code } : {}) });
+    // In dev we return the code so the UI can show it; a real deployment emails it and never returns it.
+    res.status(201).json({ token, user: publicUser(user), emailSent: sent, ...(emailer.dev ? { devCode: code } : {}) });
   });
 
   // -------------------------------------------------------- email verification
@@ -99,6 +105,7 @@ export function accountsRouter({ store, emailer, vault }: AccountsOptions): Rout
     if (!codeLimit.take(ip(req))) return void res.status(429).json({ error: "Too many attempts. Try again later." });
     const { code } = (req.body ?? {}) as Record<string, unknown>;
     if (typeof code !== "string" || !/^\d{6}$/.test(code)) return void res.status(400).json({ error: "Enter the 6-digit code." });
+    if (!userCodeLimit.take(`u:${req.user!.id}`)) return void res.status(429).json({ error: "Too many attempts. Try again later." });
     if (!store.verifyEmailToken(req.user!.id, code)) return void res.status(400).json({ error: "That code is wrong or expired." });
     res.json({ user: publicUser(store.getUserById(req.user!.id)!) });
   });
@@ -106,7 +113,8 @@ export function accountsRouter({ store, emailer, vault }: AccountsOptions): Rout
   router.post("/resend", requireAuth(store), async (req: Request, res: Response) => {
     if (!codeLimit.take(ip(req))) return void res.status(429).json({ error: "Too many requests. Try again later." });
     if (req.user!.emailVerified) return void res.status(400).json({ error: "Your email is already verified." });
-    const code = await sendCode(req.user!);
+    const { code, sent } = await sendCode(req.user!);
+    if (!sent) return void res.status(502).json({ error: "We couldn't send the email. Try again in a minute." });
     res.json({ ok: true, ...(emailer.dev ? { devCode: code } : {}) });
   });
 

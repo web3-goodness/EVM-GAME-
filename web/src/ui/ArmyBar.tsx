@@ -17,7 +17,8 @@ export function ArmyBar({ live, onAttack }: { live: LiveColony; onAttack: () => 
           ) : null,
         )
       )}
-      <button className="primary attack-btn push" disabled={total === 0} onClick={onAttack}>
+      {/* always open: the panel offers the Modern Warfare battle (needs no colony soldiers); raids still need an army */}
+      <button className="primary attack-btn push" onClick={onAttack} title={total === 0 ? "Fight a Modern Warfare battle, or raid a colony once you have soldiers" : "Raid a colony or fight a Modern Warfare battle"}>
         ⚔ Attack
       </button>
     </div>

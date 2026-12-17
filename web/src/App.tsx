@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GameClient } from "./game/client";
 import { friendlyError } from "./game/errors";
 import { BUILDING_META, UNIT_META } from "./game/meta";
@@ -22,10 +22,20 @@ import { AuthScreen } from "./ui/account/AuthScreen";
 import { VerifyScreen } from "./ui/account/VerifyScreen";
 import { ProfileSetup } from "./ui/account/ProfileSetup";
 import { Lobby } from "./ui/account/Lobby";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
 
 // The colony map and battle replays use Phaser, a large engine: it loads only when a colony is opened, so the
 // lobby (and the Champion Duel) start without it.
 const PhaserView = lazy(() => import("./scene/PhaserView").then((m) => ({ default: m.PhaserView })));
+const ColonyView3D = lazy(() => import("./scene/ColonyView3D").then((m) => ({ default: m.ColonyView3D })));
+// The 3D colony is a preview for now: the 2D map stays the default until the switch is approved.
+const COLONY_VIEW_KEY = "empire-wars:colony-view";
+const initialColonyView = (): "2d" | "3d" => {
+  const q = typeof location !== "undefined" ? new URLSearchParams(location.search).get("colony") : null;
+  if (q === "3d" || q === "2d") return q;
+  return localStorage.getItem(COLONY_VIEW_KEY) === "3d" ? "3d" : "2d";
+};
+const WarPractice = lazy(() => import("./ui/war/WarPractice").then((m) => ({ default: m.WarPractice })));
 const BattleReplay = lazy(() => import("./ui/BattleReplay").then((m) => ({ default: m.BattleReplay })));
 
 /** Top-level router: account onboarding first, then the lobby, then the colony game. */
@@ -137,9 +147,21 @@ function useNow(ms: number) {
 function Game({ client, cfg, colonyId, onLeave }: { client: GameClient; cfg: GameConfig; colonyId: string; onLeave: () => void }) {
   const [snap, setSnap] = useState<ColonySnapshot | null>(null);
   const [selected, setSelected] = useState<Building | null>(null);
+  const [colonyView, setColonyView] = useState(initialColonyView);
+  // A transition, and one Suspense boundary per view: otherwise React hides the mounted 2D map (display: none) while
+  // the 3D code loads, and Phaser, finding its container 0x0, throws "Framebuffer status: Incomplete Attachment".
+  const switchView = () =>
+    startTransition(() =>
+      setColonyView((v) => {
+        const next = v === "3d" ? "2d" : "3d";
+        localStorage.setItem(COLONY_VIEW_KEY, next);
+        return next;
+      }),
+    );
   const [busy, setBusy] = useState<string | null>(null);
   const [panel, setPanel] = useState<"attack" | "leaderboard" | "log" | null>(null);
   const [replay, setReplay] = useState<BattleRecord | null>(null);
+  const [modernWar, setModernWar] = useState(false);
   const [shopTab, setShopTab] = useState<"gems" | "items" | "wardrobe" | null>(null);
   const [wallet, setWallet] = useState<WalletState | null>(null);
   const [catalog, setCatalog] = useState<ShopCatalog | null>(null);
@@ -286,10 +308,21 @@ function Game({ client, cfg, colonyId, onLeave }: { client: GameClient; cfg: Gam
       />
       <div className="main">
         <div className="map">
-          <Suspense fallback={<div className="center-screen muted">Loading the colony map…</div>}>
-            <PhaserView live={live} selected={selected} look={look} onSelect={setSelected} />
-          </Suspense>
-          <div className="map-hint">Click a building · drag to move · scroll to zoom</div>
+          <ErrorBoundary what="colony map" onBack={onLeave}>
+            <Suspense key={colonyView} fallback={<div className="center-screen muted">Loading the colony map…</div>}>
+              {colonyView === "3d" ? (
+                <ColonyView3D live={live} selected={selected} look={look} onSelect={setSelected} />
+              ) : (
+                <PhaserView live={live} selected={selected} look={look} onSelect={setSelected} />
+              )}
+            </Suspense>
+          </ErrorBoundary>
+          <div className="map-hint">
+            {colonyView === "3d" ? "Click a building · drag to turn · right-drag to move · scroll to zoom" : "Click a building · drag to move · scroll to zoom"}
+          </div>
+          <button className="map-view-toggle ghost small" onClick={switchView} title="Switch between the 3D town and the classic map">
+            {colonyView === "3d" ? "Classic map" : "3D view (preview)"}
+          </button>
           <ArmyBar live={live} onAttack={() => setPanel("attack")} />
         </div>
         <aside className="side">
@@ -353,7 +386,18 @@ function Game({ client, cfg, colonyId, onLeave }: { client: GameClient; cfg: Gam
           busy={busy === "attack"}
           onLaunch={launch}
           onClose={() => setPanel(null)}
+          onModernWar={() => {
+            setPanel(null);
+            setModernWar(true);
+          }}
         />
+      )}
+      {modernWar && (
+        <ErrorBoundary what="Modern Warfare battle" onBack={() => setModernWar(false)}>
+          <Suspense fallback={<div className="war center-screen muted">Deploying to the battlefield…</div>}>
+            <WarPractice level="medium" onExit={() => setModernWar(false)} />
+          </Suspense>
+        </ErrorBoundary>
       )}
       {panel === "leaderboard" && <Leaderboard client={client} myId={colonyId} onClose={() => setPanel(null)} />}
       {panel === "log" && (
@@ -368,9 +412,11 @@ function Game({ client, cfg, colonyId, onLeave }: { client: GameClient; cfg: Gam
         />
       )}
       {replay && (
+        <ErrorBoundary what="battle replay" onBack={() => setReplay(null)}>
         <Suspense fallback={null}>
           <BattleReplay record={replay} cfg={cfg} myId={colonyId} mode={client.mode} myLook={look} onClose={() => setReplay(null)} />
         </Suspense>
+        </ErrorBoundary>
       )}
       {shopTab && (
         <Shop

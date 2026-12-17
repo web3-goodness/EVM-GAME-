@@ -4,7 +4,7 @@
 
 import * as THREE from "three";
 import { Building } from "../game/rules";
-import { box, cone, cylinder, flag, gable, Kit, MAT, plain, rand, rockGeo, type Place } from "./kit";
+import { box, cone, cragGeo, cylinder, flag, gable, Kit, MAT, pbr, plain, rand, rockGeo, type Place } from "./kit";
 
 export interface HouseStyle {
   /** banner colour */
@@ -282,7 +282,12 @@ export function buildingModel(b: Building, level: number, style: HouseStyle, see
     case Building.GoldMine:
     case Building.IronMine: {
       const gold = b === Building.GoldMine;
-      kit.add(rockGeo(gold ? 2 : 5, 2), MAT.rock(), { x: -1.2, y: 0.4, z: 0, sx: 3.6, sy: 2.8, sz: 3.6 });
+      // a rocky outcrop: a big crag and broken boulders round the adit
+      const grey = pbr("rock_face", { tint: gold ? "#a59a88" : "#8f8e8a" });
+      kit.add(cragGeo(gold ? 2 : 5, 3.2, 3.0, 3.0), grey, { x: -1.6, y: 0.3, z: 0, ry: 0.7 });
+      kit.add(cragGeo(gold ? 12 : 15, 1.9, 1.7, 1.7), grey, { x: -0.7, y: 0.1, z: -2.2, ry: 2.1 });
+      kit.add(cragGeo(gold ? 22 : 25, 1.7, 1.4, 1.6), grey, { x: -0.5, y: 0.05, z: 2.2, ry: 4.0 });
+      for (let i = 0; i < 6; i++) kit.add(cragGeo(40 + i + (gold ? 0 : 9), 0.35 + r() * 0.4, 0.25 + r() * 0.3, 0.35 + r() * 0.4), grey, { x: -3.2 + r() * 2.4, y: 0, z: -3 + r() * 6, ry: r() * 6 });
       kit.add(box(1.4, 2.0, 1.6, 1), MAT.darkness(), { x: 1.4, y: 1.0, z: 0 });
       for (const z of [-0.95, 0.95]) kit.add(box(0.26, 2.4, 0.26, 1), MAT.darkWood(), { x: 2.1, y: 1.2, z });
       kit.add(box(0.32, 0.3, 2.4, 1.5), MAT.darkWood(), { x: 2.1, y: 2.45, z: 0 });
@@ -449,5 +454,98 @@ export function rubbleModel(radius: number, seed: number, kind: "stone" | "wood"
     const d = r() * radius * 0.8;
     kit.add(box(0.2, 0.2, 1.5 + r() * 2.5, 1.5), MAT.charred(), { x: Math.cos(a) * d, y: 0.45, z: Math.sin(a) * d, ry: r() * 3, rx: (r() - 0.5) * 0.8 });
   }
+  return kit.build();
+}
+
+// ------------------------------------------------------------------ the village (scenery around the player's buildings)
+
+/** A villager's cottage: timber and thatch in a young colony, stone and tiles once the town hall grows. */
+export function cottageModel(seed: number, tier: 0 | 1 | 2): THREE.Group {
+  const r = rand(seed * 53 + 11);
+  const kit = new Kit();
+  const w = 3.2 + r() * 1.2;
+  const d = 4.2 + r() * 1.8;
+  const stone = tier >= 1 && r() > 0.25;
+  hall(kit, {
+    w, d, wallH: 2.3 + r() * 0.5, roofH: 1.9 + r() * 0.6,
+    walls: stone ? MAT.stone() : MAT.plasterStone(), roof: tier >= 1 && r() > 0.4 ? MAT.tiles() : MAT.thatch(),
+    base: { h: 0.35, mat: MAT.stone() }, timber: !stone, windows: 1 + Math.round(r()),
+  });
+  // chimney, woodpile, a lean-to or garden fence
+  kit.add(box(0.55, 1.4, 0.55, 1.5), MAT.stone(), { x: -w * 0.25, y: 3.6 + r() * 0.4, z: -d * 0.3 });
+  for (let i = 0; i < 6; i++) kit.add(cylinder(0.09, 0.09, 1.1, 6, 1), MAT.logs(), { x: w / 2 + 0.45, y: 0.12 + (i % 3) * 0.18, z: -d * 0.3 + Math.floor(i / 3) * 0.2, rx: Math.PI / 2 });
+  if (r() > 0.5) fence(kit, [[w / 2 + 0.4, d * 0.1], [w / 2 + 2.6, d * 0.1], [w / 2 + 2.6, d / 2 + 1.4], [-w / 2, d / 2 + 1.4]], 0.8);
+  else barrel(kit, { x: w / 2 + 0.5, z: d * 0.35 });
+  const g = kit.build();
+  g.userData.smoke = new THREE.Vector3(-w * 0.25, 4.5, -d * 0.3);
+  return g;
+}
+
+/** The village well: a round stone wall, a little roof and a bucket. */
+export function wellModel(): THREE.Group {
+  const kit = new Kit();
+  kit.add(cylinder(0.9, 0.95, 0.85, 16, 1.5), MAT.stone(), { y: 0.42 });
+  kit.add(cylinder(0.72, 0.72, 0.05, 16, 1), MAT.darkness(), { y: 0.84 });
+  for (const x of [-0.8, 0.8]) kit.add(box(0.14, 1.7, 0.14, 1), MAT.darkWood(), { x, y: 1.6 });
+  kit.add(cylinder(0.08, 0.08, 1.7, 8, 1), MAT.wood(), { y: 2.05, rz: Math.PI / 2 });
+  kit.add(gable(1.9, 0.7, 1.3, 2), MAT.darkWood(), { y: 2.45 });
+  for (const s of [-1, 1]) kit.add(box(1.1, 0.08, 1.5, 1.5), MAT.thatch(), { x: s * 0.47, y: 2.8, rz: -s * 0.64 });
+  kit.add(cylinder(0.16, 0.13, 0.25, 10, 1), MAT.wood(), { x: 0.3, y: 1.25 });
+  return kit.build();
+}
+
+/** A market stall with a striped awning in the house colour and goods on the counter. */
+export function stallModel(seed: number, color: string): THREE.Group {
+  const r = rand(seed * 29 + 3);
+  const kit = new Kit();
+  for (const [x, z] of [[-1, -0.7], [1, -0.7], [-1, 0.7], [1, 0.7]]) kit.add(box(0.1, 2.2, 0.1, 1), MAT.darkWood(), { x, y: 1.1, z });
+  kit.add(box(2.2, 0.08, 1.4, 1), MAT.wood(), { y: 0.9 });
+  kit.add(box(2.2, 0.85, 0.06, 1), MAT.wood(), { y: 0.45, z: 0.68 });
+  const cloth = plain(color, 0.9);
+  const pale = plain("#e8dfc8", 0.9);
+  for (let i = 0; i < 5; i++) kit.add(box(0.46, 0.04, 1.7, 1), i % 2 ? pale : cloth, { x: -0.92 + i * 0.46, y: 2.25, z: 0.05, rx: -0.22 });
+  const goods = [plain("#b8452f", 0.7), plain("#d9a640", 0.7), plain("#6e8a3a", 0.8), MAT.wood()];
+  for (let i = 0; i < 9; i++) kit.add(new THREE.SphereGeometry(0.11, 8, 6), goods[Math.floor(r() * goods.length)], { x: -0.8 + (i % 5) * 0.38, y: 1.02, z: -0.35 + Math.floor(i / 5) * 0.4 });
+  crate(kit, { x: 1.4, z: 0.3, ry: 0.3 }, 0.6);
+  barrel(kit, { x: -1.45, z: -0.2 });
+  return kit.build();
+}
+
+/** A staked-out plot for a building not yet built: levelled earth, corner stakes and rope, a pile of materials. */
+export function plotModel(radius: number): THREE.Group {
+  const kit = new Kit();
+  const s = radius * 1.25;
+  kit.add(box(s * 2, 0.08, s * 2, 3), MAT.dirt(), { y: 0.04 });
+  for (const [x, z] of [[-s, -s], [s, -s], [s, s], [-s, s]]) kit.add(cylinder(0.06, 0.07, 0.9, 6, 1), MAT.wood(), { x, y: 0.45, z });
+  for (const [x, z, ry] of [[0, -s, 0], [s, 0, Math.PI / 2], [0, s, 0], [-s, 0, Math.PI / 2]]) kit.add(box(s * 2, 0.025, 0.025, 1), MAT.rope(), { x, y: 0.75, z, ry });
+  for (let i = 0; i < 5; i++) kit.add(box(2.2, 0.16, 0.24, 2), MAT.wood(), { x: -s * 0.4, y: 0.16 + i * 0.16, z: s * 0.5 + (i % 2) * 0.05 });
+  for (let i = 0; i < 6; i++) kit.add(box(0.5, 0.32, 0.36, 1.5), MAT.stone(), { x: s * 0.45 + (i % 3) * 0.52, y: 0.24 + Math.floor(i / 3) * 0.32, z: -s * 0.4 });
+  return kit.build();
+}
+
+/** Scaffolding round a building that is being built or upgraded: poles, ledgers, planks and a hoist. */
+export function scaffoldModel(radius: number, height: number): THREE.Group {
+  const kit = new Kit();
+  const s = radius + 0.6;
+  const levels = Math.max(2, Math.round(height / 2.2));
+  const posts = Math.max(3, Math.round((s * 2) / 2.4));
+  for (let side = 0; side < 4; side++) {
+    const m = new THREE.Matrix4().makeRotationY((side * Math.PI) / 2);
+    for (let i = 0; i <= posts; i++) {
+      const x = -s + (2 * s * i) / posts;
+      kit.add(cylinder(0.06, 0.07, height + 1, 6, 1), MAT.logs(), { x, y: (height + 1) / 2, z: s }, m);
+    }
+    for (let l = 1; l <= levels; l++) {
+      const y = (l * height) / levels;
+      kit.add(box(2 * s + 0.3, 0.09, 0.09, 2), MAT.logs(), { y, z: s }, m);
+      kit.add(box(2 * s, 0.05, 0.5, 2), MAT.wood(), { y: y + 0.07, z: s - 0.28 }, m);
+    }
+    // a diagonal brace on each face
+    kit.add(box(0.07, Math.hypot(2 * s, height) * 0.98, 0.07, 1), MAT.logs(), { y: height / 2, z: s + 0.06, rz: Math.atan2(2 * s, height) }, m);
+  }
+  // a hoist arm on top
+  kit.add(box(0.12, 0.12, 3, 1), MAT.darkWood(), { x: s, y: height + 0.9, z: s - 1.2 });
+  kit.add(box(0.02, 2.2, 0.02, 1), MAT.rope(), { x: s, y: height - 0.2, z: s + 0.2 });
+  kit.add(box(0.4, 0.3, 0.4, 1), MAT.wood(), { x: s, y: height - 1.4, z: s + 0.2 });
   return kit.build();
 }

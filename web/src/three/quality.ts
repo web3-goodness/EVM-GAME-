@@ -40,3 +40,31 @@ export function quality(level: QualityLevel): Quality {
       return { level, shadows: 2048, pixelRatio: Math.min(dpr, 2), terrainSegments: 200, vegetation: 1, grass: 1, antialias: true, particles: 1 };
   }
 }
+
+/** the graphics chip's name, if the browser tells us */
+export function gpuName(): string {
+  try {
+    const gl = document.createElement("canvas").getContext("webgl");
+    const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+    const name = ext ? String(gl!.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "";
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return name;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Modern Warfare battles draw a few hundred units at once, so on integrated graphics (Intel HD/UHD, phones) they
+ * start one step lower than the other modes. A level the player picked themselves, or ?gfx= in the address, wins.
+ */
+export function battleQualityLevel(): QualityLevel {
+  const forced = typeof location !== "undefined" ? new URLSearchParams(location.search).get("gfx") : null;
+  if (forced === "low" || forced === "medium" || forced === "high") return forced;
+  const saved = localStorage.getItem(KEY) as QualityLevel | null;
+  if (saved === "low" || saved === "medium" || saved === "high") return saved;
+  const gpu = gpuName();
+  if (/swiftshader|llvmpipe|software/i.test(gpu)) return "low";
+  if (/intel.*(hd|uhd)|mali|adreno|powervr|apple gpu/i.test(gpu)) return "medium";
+  return defaultQualityLevel();
+}

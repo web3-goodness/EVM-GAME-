@@ -11,6 +11,7 @@ import {BattleEngine} from "../src/BattleEngine.sol";
 import {IRandomness} from "../src/Randomness.sol";
 import {IGems, ICosmetics, IShop, ITreasury} from "../src/interfaces/IEconomy.sol";
 import {RawDeploy} from "./RawDeploy.sol";
+import {MatchRewards} from "../src/MatchRewards.sol";
 
 /// @notice Deploys and wires every game contract, in four EVM languages:
 ///   Solidity: GameConfig, ColonyNFT, ResourceLedger, ColonyCore, Barracks, BattleEngine
@@ -34,13 +35,14 @@ contract Deploy is Script {
         ICosmetics cosmetics;
         IShop shop;
         ITreasury treasury;
+        MatchRewards matchRewards;
     }
 
     uint256 constant DAILY_GEM_MINT_CAP = 1_000_000;
     uint96 constant ROYALTY_BPS = 500; // 5% of secondary cosmetic sales to the treasury
     uint256 constant GEMS_PER_MINUTE = 1; // speed-up price
 
-    function run() external returns (Deployment memory d) {
+    function run() external virtual returns (Deployment memory d) {
         vm.startBroadcast();
         d = deploy(msg.sender);
         vm.stopBroadcast();
@@ -71,6 +73,7 @@ contract Deploy is Script {
         vm.serializeAddress(key, "Gems", address(d.gems));
         vm.serializeAddress(key, "Cosmetics", address(d.cosmetics));
         vm.serializeAddress(key, "Shop", address(d.shop));
+        vm.serializeAddress(key, "MatchRewards", address(d.matchRewards));
         string memory json = vm.serializeAddress(key, "Treasury", address(d.treasury));
         vm.writeJson(json, string.concat("../web/src/config/deployments/", vm.toString(block.chainid), ".json"));
     }
@@ -110,12 +113,33 @@ contract Deploy is Script {
         );
 
         d.gems.grantRole(d.gems.SPENDER_ROLE(), address(d.shop));
-        d.gems.grantRole(d.gems.MINTER_ROLE(), admin); // the payment server's key; use a dedicated key in production
+        // The payment server's minting key. On a public network set GEMS_MINTER to a dedicated address that holds
+        // only this role (the server's MINTER_PRIVATE_KEY); locally it defaults to the deployer.
+        d.gems.grantRole(d.gems.MINTER_ROLE(), vm.envOr("GEMS_MINTER", admin));
         d.cosmetics.set_minter(address(d.shop), true);
         d.core.grantRole(d.core.SHOP_ROLE(), address(d.shop));
         d.barracks.grantRole(d.barracks.SHOP_ROLE(), address(d.shop));
 
         _seedCatalog(d.shop);
+        d.matchRewards = deployMatchRewards(admin, d.colonies, d.ledger, d.gems);
+    }
+
+    /// 1v1 match results: the only path by which the game server moves resources and gems after a match.
+    /// The settler is the server's key (MATCH_SETTLER; locally the deployer). Caps bound every settlement.
+    function deployMatchRewards(address admin, ColonyNFT colonies, ResourceLedger ledger, IGems gems)
+        public
+        returns (MatchRewards r)
+    {
+        MatchRewards.Caps memory caps;
+        caps.winResources = [uint256(200), 200, 150]; // gold, food, iron
+        caps.lossResources = [uint256(100), 100, 80];
+        caps.winGems = 30;
+        caps.lossGems = 15;
+        r = new MatchRewards(admin, colonies, ledger, gems, caps);
+        ledger.grantRole(ledger.GAME_ROLE(), address(r));
+        gems.grantRole(gems.MINTER_ROLE(), address(r));
+        gems.grantRole(gems.SPENDER_ROLE(), address(r));
+        r.grantRole(r.SETTLER_ROLE(), vm.envOr("MATCH_SETTLER", admin));
     }
 
     /// Item ids match web/src/game/cosmetics.ts. Slot: 0 banner, 1 roofs, 2 walls, 3 troops, 255 collectible.

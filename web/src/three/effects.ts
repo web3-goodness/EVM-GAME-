@@ -178,6 +178,39 @@ export class Effects {
     }
   }
 
+  /** a few dark drops from a cut, thrown along `dir` and falling (kept restrained) */
+  blood(v: THREE.Vector3, dir: THREE.Vector3, n = 6) {
+    for (let i = 0; i < n; i++) {
+      const sp = rnd(1.2, 3.2);
+      const dark = rnd(0.42, 0.62);
+      this.smoke.emit({
+        x: v.x, y: v.y, z: v.z, vx: dir.x * sp + rnd(-0.7, 0.7), vy: rnd(0.4, 2.2), vz: dir.z * sp + rnd(-0.7, 0.7),
+        life: rnd(0.45, 0.85), s0: rnd(0.07, 0.13), s1: 0.04, r: dark, g: 0.015, b: 0.02, a0: 1, a1: 0.7, drag: 1.2, grav: 9.5,
+      });
+    }
+  }
+
+  /** sweat flicked off a hard-working fighter */
+  sweat(v: THREE.Vector3, n = 4) {
+    for (let i = 0; i < n; i++) {
+      this.glow.emit({
+        x: v.x + rnd(-0.06, 0.06), y: v.y, z: v.z + rnd(-0.06, 0.06), vx: rnd(-1.2, 1.2), vy: rnd(0.6, 1.8), vz: rnd(-1.2, 1.2),
+        life: rnd(0.3, 0.55), s0: 0.04, s1: 0.015, r: 0.55, g: 0.6, b: 0.65, a0: 0.55, a1: 0, drag: 1, grav: 9,
+      });
+    }
+  }
+
+  /** a body hitting the floor: a low, short puff */
+  fallDust(v: THREE.Vector3) {
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      this.smoke.emit({
+        x: v.x + Math.cos(a) * 0.3, y: v.y + 0.05, z: v.z + Math.sin(a) * 0.3, vx: Math.cos(a) * rnd(0.6, 1.4), vy: rnd(0.1, 0.45), vz: Math.sin(a) * rnd(0.6, 1.4),
+        life: rnd(0.8, 1.4), s0: 0.35, s1: rnd(1.1, 1.6), r: 0.6, g: 0.53, b: 0.43, a0: 0.32, a1: 0, drag: 2.2, grav: -0.02,
+      });
+    }
+  }
+
   dust(v: THREE.Vector3, big = false) {
     const n = big ? 14 : 2;
     for (let i = 0; i < n; i++) {

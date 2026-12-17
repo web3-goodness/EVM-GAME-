@@ -15,6 +15,10 @@ import type { WalletVault } from "./wallet.ts";
 
 export interface AppOptions {
   webUrl: string;
+  /** Exact origins allowed by CORS (defaults to [webUrl]). */
+  webOrigins?: string[];
+  /** Express "trust proxy": the number of proxy hops in front of the server (1 on Fly/Render/Railway). */
+  trustProxy?: number | string;
   /** Chain minter for gem purchases. Omit to run an accounts-only server. */
   minter?: GemMinter;
   /** User accounts (auth, profile, progress). Omit to run a payments-only server. */
@@ -30,7 +34,7 @@ export interface AppOptions {
   devFakePayments?: boolean;
 }
 
-export function createApp({ minter, store, emailer, vault, relay, webUrl, stripe, stripeWebhookSecret, devFakePayments }: AppOptions) {
+export function createApp({ minter, store, emailer, vault, relay, webUrl, webOrigins, trustProxy, stripe, stripeWebhookSecret, devFakePayments }: AppOptions) {
   const fake = Boolean(devFakePayments);
   if (fake && !minter) throw new Error("DEV_FAKE_PAYMENTS needs a chain minter.");
   if (fake && minter!.chainId !== LOCAL_CHAIN_ID) {
@@ -38,8 +42,11 @@ export function createApp({ minter, store, emailer, vault, relay, webUrl, stripe
   }
   const app = express();
   app.disable("x-powered-by");
-  app.set("trust proxy", true); // behind a reverse proxy in production, so req.ip is the real client
-  app.use(cors({ origin: webUrl }));
+  // Trust only the known proxy hop(s): trusting every X-Forwarded-For entry would let clients fake their IP and
+  // dodge the rate limits. Locally only loopback proxies are trusted.
+  app.set("trust proxy", trustProxy ?? "loopback");
+  const origins = webOrigins?.length ? webOrigins : [webUrl];
+  app.use(cors({ origin: origins.length === 1 ? origins[0] : origins }));
 
   // Stripe signs the raw body, so this route must be registered before express.json().
   if (minter)

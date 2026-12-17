@@ -1,0 +1,22 @@
+# Empire Wars game server (accounts, custodial wallets, relay, Champion Duel + live Modern Warfare WebSockets).
+# Build from the repository root, after "forge build" in contracts/ (the server reads ABIs from contracts/out):
+#   fly deploy --config fly.toml        (Fly builds this file with the local checkout as context)
+FROM node:24-slim
+WORKDIR /app
+
+COPY server/package.json server/package-lock.json server/
+RUN cd server && npm ci --no-audit --no-fund
+
+# Only what the server reads at runtime: its source, the shared game rules, deployment addresses and contract ABIs.
+COPY server/src server/src
+COPY server/scripts server/scripts
+COPY server/tsconfig.json server/
+COPY web/src/game web/src/game
+COPY web/src/config/deployments web/src/config/deployments
+COPY contracts/out contracts/out
+
+ENV NODE_ENV=production PORT=8080 DATA_DIR=/data TRUST_PROXY=1
+EXPOSE 8080
+WORKDIR /app/server
+# Runs as root so it can write the Fly volume at /data (Fly mounts volumes root-owned).
+CMD ["node", "--import", "tsx", "src/index.ts"]

@@ -7,21 +7,23 @@
 // frame rate up on modest graphics chips.
 
 import * as THREE from "three";
-import { HOLD_ATTACK, HOLD_HEAVY, HOLD_SPRINT, WEAPONS, type DuelAct, type DuelEvent, type FighterView, type WeaponId } from "../../game/duel";
+import { ARENA_R, HOLD_ATTACK, HOLD_HEAVY, HOLD_SPRINT, WEAPONS, type DuelAct, type DuelEvent, type FighterView, type WeaponId } from "../../game/duel";
 import type { DuelFrame, DuelSession, HeldInput } from "../../game/duelSession";
 import { Effects } from "../effects";
 import { Environment } from "../environment";
 import { setMaxAnisotropy, WORLD_TIME } from "../kit";
 import type { Quality } from "../quality";
+import { duelSettings } from "../../game/duelSettings";
 import { Arena } from "./arena";
 import { Sfx, type SfxKind } from "./sfx";
 import { Warrior, type WarriorLook } from "./warrior";
 
 export interface DuelViewOptions {
   quality: Quality;
-  looks: [WarriorLook, WarriorLook];
-  /** each side's arsenal (the first weapon is drawn at the start) */
-  arsenals: [WeaponId[], WeaponId[]];
+  /** one per fighter (a practice group fight has up to five) */
+  looks: WarriorLook[];
+  /** each fighter's arsenal (the first weapon is drawn at the start) */
+  arsenals: WeaponId[][];
   you: 0 | 1;
   onFrame?: (f: DuelFrame) => void;
   /** loading progress, 0..1, with what is being done */
@@ -41,7 +43,8 @@ export class DuelControls {
   attackMouse = false;
   heavyTouch = false;
   sprintTouch = false;
-  lock = true;
+  /** lock-on is optional and starts off: it only aims you and the camera at the rival, never holds you near them */
+  lock = false;
   pressed: { a: DuelAct; pick: number }[] = [];
   private heavyDownAt = 0;
 
@@ -88,10 +91,19 @@ export class DuelView {
   readonly ready: Promise<void>;
   /** measured performance, for the graphics menu and tests */
   readonly perf = { fps: 0, frameMs: 0, scale: 1, calls: 0, triangles: 0 };
+  /** where the rival is on screen (0..1), or the edge direction when they are out of view: for the HUD marker */
+  readonly rivalMarker = { onScreen: true, x: 0.5, y: 0.5, angle: 0 };
+  /** how hurt you are, for the screen effects: recent pain (fades as you recover), low health, a hit flash */
+  readonly injury = { pain: 0, low: 0, flash: 0 };
+  /** every rival on screen (over-head health bars), and which you're targeting */
+  readonly tags: { i: number; x: number; y: number; on: boolean; hp: number; max: number; target: boolean; down: boolean }[] = [];
+  private nextBeat = 0;
+  private nextBreath = 0;
+  private placedFree = false;
   private env: Environment;
   private arena: Arena;
   private effects: Effects;
-  private warriors: [Warrior, Warrior];
+  private warriors: Warrior[];
   private session: DuelSession | null = null;
   private raf = 0;
   private last = performance.now();
@@ -155,8 +167,8 @@ export class DuelView {
     this.effects = new Effects(q.particles);
     this.scene.add(this.effects.group);
 
-    this.warriors = [new Warrior(opts.looks[0], opts.arsenals[0][0]), new Warrior(opts.looks[1], opts.arsenals[1][0])];
-    for (const w of this.warriors) this.scene.add(w.root, w.trail);
+    this.warriors = opts.looks.map((l, i) => new Warrior(l, opts.arsenals[i]?.[0] ?? "sword"));
+    for (const w of this.warriors) this.scene.add(w.root, w.trail, w.dropGroup);
 
     this.ready = this.load();
 
@@ -187,7 +199,7 @@ export class DuelView {
     step(0.4, "Laying the flagstones");
     await waitForTextures(this.scene, 15000);
     step(0.65, "Forging the weapons");
-    this.warriors.forEach((w, i) => w.prepare(this.opts.arsenals[i].filter((x) => WEAPONS.includes(x))));
+    this.warriors.forEach((w, i) => w.prepare((this.opts.arsenals[i] ?? []).filter((x) => WEAPONS.includes(x))));
     step(0.8, "Lighting the torches");
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
@@ -239,19 +251,50 @@ export class DuelView {
       this.middleDrag = { x: e.clientX, y: e.clientY };
     }
   };
-  /** Turn the camera (mouse, or a drag on the right of the screen on touch devices). */
+  /**
+   * Turn the camera: the mouse, or a swipe anywhere on the free right-hand side of the screen (touch). The look
+   * speed, vertical speed, inverted Y and smoothing come from the player's settings. Locked on, a small swipe looks
+   * around and springs back; a longer one turns the camera right round (and lets go of the lock), so you can always
+   * look the other way.
+   */
   rotateCamera(dx: number, dy: number) {
+    const s = duelSettings();
+    dx *= s.lookX;
+    dy *= s.lookY * (s.invertY ? -1 : 1);
     if (this.controls.lock) {
-      // locked on: swing around a little to look; it springs back when you let go
       this.dragging = true;
-      this.lockOffset = Math.max(-1.2, Math.min(1.2, this.lockOffset - dx));
+      this.lockOffset -= dx;
+      if (Math.abs(this.lockOffset) > 0.6) {
+        // a real turn: carry on as the free camera from exactly where it is now
+        this.toggleLock();
+        this.lockOffset = 0;
+      }
       return;
     }
-    this.orbitYaw -= dx;
-    this.orbitPitch = Math.max(-0.1, Math.min(0.9, this.orbitPitch + dy));
+    this.pendYaw -= dx;
+    this.pendPitch += dy;
   }
   dragEnd() {
     this.dragging = false;
+  }
+  /** swipe / mouse turns not yet applied (smoothing eases them in over a few frames) */
+  private pendYaw = 0;
+  private pendPitch = 0;
+  private applyLook(dt: number) {
+    const sm = duelSettings().smoothing;
+    const k = sm <= 0.01 ? 1 : 1 - Math.pow(sm, dt * 30);
+    const y = this.pendYaw * k;
+    const p = this.pendPitch * k;
+    this.pendYaw -= y;
+    this.pendPitch -= p;
+    this.orbitYaw += y;
+    this.orbitPitch = Math.max(-0.25, Math.min(1.0, this.orbitPitch + p));
+  }
+  /** Lock-on on or off; the free camera carries on from wherever the locked one was (no jump). */
+  toggleLock() {
+    this.controls.toggleLock();
+    if (!this.controls.lock) this.syncOrbitToCamera();
+    else this.lockOffset = 0;
   }
   /** Put the camera back behind your champion. */
   resetCamera() {
@@ -276,11 +319,8 @@ export class DuelView {
       if (e.code === "KeyJ") this.controls.press("light");
       if (e.code === "KeyF" || e.code === "KeyK") this.controls.heavyDown();
       if (e.code === "KeyR") this.resetCamera();
-      if (e.code === "KeyQ" || e.code === "Tab") {
-        this.controls.toggleLock();
-        if (!this.controls.lock) this.syncOrbitToCamera();
-        else this.lockOffset = 0;
-      }
+      if (e.code === "KeyQ") this.toggleLock();
+      if (e.code === "Tab" || e.code === "KeyT") this.controls.press("target");
     } else {
       this.controls.keys.delete(e.code);
       if (e.code === "KeyF" || e.code === "KeyK") this.controls.heavyUp();
@@ -295,6 +335,7 @@ export class DuelView {
     const me = this.warriors[this.opts.you].root.position;
     const d = this.camPos.clone().sub(me);
     this.orbitYaw = Math.atan2(d.x, d.z);
+    this.pendYaw = this.pendPitch = 0;
   }
 
   private fwd = new THREE.Vector3();
@@ -369,7 +410,6 @@ export class DuelView {
   }
 
   private toB = new THREE.Vector3();
-  private toA = new THREE.Vector3();
   private loop = () => {
     this.raf = requestAnimationFrame(this.loop);
     const now = performance.now();
@@ -390,15 +430,21 @@ export class DuelView {
     } else this.controls.pressed.length = 0;
 
     if (frame) {
-      const [a, b] = frame.views;
-      this.toB.set(b.x - a.x, 0, b.z - a.z);
-      this.toA.copy(this.toB).negate();
-      this.warriors[0].update(a, dt, this.toB);
-      this.warriors[1].update(b, dt, this.toA);
+      const views = frame.views;
+      views.forEach((v, i) => {
+        const o = views[v.target] && v.target !== i ? views[v.target] : views[i === 0 ? 1 : 0];
+        this.toB.set(o.x - v.x, 0, o.z - v.z);
+        if (this.toB.lengthSq() < 1e-6) this.toB.set(Math.sin(v.yaw), 0, Math.cos(v.yaw));
+        this.warriors[i]?.update(v, dt, this.toB);
+      });
       this.warriors.forEach((w, i) => {
         if (w.footfall) this.sfx.play("step", this.near(frame!.views[i]) * (frame!.views[i].sprint ? 1 : 0.7));
       });
       this.updateCamera(frame, dt);
+      this.updateInjury(frame, dt);
+      this.updateTags(frame);
+      const a = views[this.opts.you];
+      const b = views[a.target] ?? views[1 - this.opts.you];
       // the shadow box follows the fighters
       if (this.renderer.shadowMap.enabled) {
         this.sunTarget.set((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
@@ -408,7 +454,9 @@ export class DuelView {
         sun.position.copy(this.sunTarget).addScaledVector(dir, 40);
         sun.target.updateMatrixWorld();
         const cam = sun.shadow.camera as THREE.OrthographicCamera;
-        const half = Math.min(14, Math.max(6, Math.hypot(b.x - a.x, b.z - a.z) / 2 + 3.5));
+        let far = 0;
+        for (const v of views) far = Math.max(far, Math.hypot(v.x - this.sunTarget.x, v.z - this.sunTarget.z));
+        const half = Math.min(14, Math.max(6, far + 3.5));
         if (Math.abs(cam.right - half) > 0.5) {
           cam.left = cam.bottom = -half;
           cam.right = cam.top = half;
@@ -433,12 +481,13 @@ export class DuelView {
   private opp = new THREE.Vector3();
   private updateCamera(f: DuelFrame, dt: number) {
     const me = f.views[this.opts.you];
-    const op = f.views[1 - this.opts.you];
+    const op = f.views[me.target] && me.target !== this.opts.you ? f.views[me.target] : f.views[1 - this.opts.you];
     const mp = this.mp.set(me.x, 0, me.z);
     const opp = this.opp.set(op.x, 0, op.z);
     let goalPos: THREE.Vector3;
     let goalLook: THREE.Vector3;
     let rate = 7;
+    this.applyLook(dt);
 
     if (f.phase === "countdown" && f.tick < 70) {
       // opening shot: a slow sweep around the arena with both champions in view
@@ -451,12 +500,19 @@ export class DuelView {
     } else if (f.phase === "over") {
       // a slow orbit around the winner
       this.koTime += dt;
-      const w = f.result && f.result.winner >= 0 ? f.views[f.result.winner] : me;
+      const w = f.result && f.result.winner >= 0 ? (f.views.find((v) => v.team === f.result!.winner && v.hp > 0) ?? me) : me;
       const ang = this.koTime * 0.25 + (w === me ? Math.PI : 0) + Math.atan2(w.x - (w === me ? op : me).x, w.z - (w === me ? op : me).z);
       goalPos = new THREE.Vector3(w.x + Math.sin(ang) * 4.2, 1.9, w.z + Math.cos(ang) * 4.2);
       goalLook = new THREE.Vector3(w.x, 1.25, w.z);
       rate = 2;
-    } else if (this.controls.lock) {
+    } else if (this.controls.lock || !this.placedFree) {
+      // the free camera starts where the locked one is: behind you, looking at the rival
+      if (!this.controls.lock) {
+        this.placedFree = true;
+        const back = mp.clone().sub(opp);
+        this.orbitYaw = Math.atan2(back.x, back.z);
+        this.orbitPitch = 0.22;
+      }
       // behind and over the right shoulder, looking past you at the rival (a drag swings it around a little)
       if (!this.dragging) this.lockOffset *= Math.exp(-dt * 2.5);
       const back = mp.clone().sub(opp).setY(0);
@@ -479,9 +535,10 @@ export class DuelView {
     }
     // camera collision: stay inside the parapet and above the floor
     const r = Math.hypot(goalPos.x, goalPos.z);
-    if (r > 14.6) {
-      goalPos.x *= 14.6 / r;
-      goalPos.z *= 14.6 / r;
+    const camR = ARENA_R + 3.6;
+    if (r > camR) {
+      goalPos.x *= camR / r;
+      goalPos.z *= camR / r;
       goalPos.y = Math.max(goalPos.y, 2.4);
     }
     goalPos.y = Math.max(0.6, goalPos.y);
@@ -492,12 +549,42 @@ export class DuelView {
     if (this.shake > 0) {
       // a short, small jolt on heavy impacts (never a long rattle)
       this.shake = Math.max(0, this.shake - dt * 4);
-      const s = this.shake * this.shake * 0.06;
+      const s = duelSettings().noShake ? 0 : this.shake * this.shake * 0.06;
       this.camera.position.x += (Math.random() - 0.5) * s;
       this.camera.position.y += (Math.random() - 0.5) * s;
       this.camera.position.z += (Math.random() - 0.5) * s;
     }
     this.camera.lookAt(this.camLook);
+    this.markRival(op);
+  }
+
+  private _m = new THREE.Vector3();
+  /** Project the rival onto the screen; off screen (or behind the camera), give the direction to turn. */
+  private markRival(op: FighterView) {
+    const p = this._m.set(op.x, 1.3, op.z);
+    this.camera.updateMatrixWorld();
+    const behind = p.clone().sub(this.camera.position).dot(this.camera.getWorldDirection(new THREE.Vector3())) < 0;
+    p.project(this.camera);
+    let x = p.x;
+    let y = p.y;
+    if (behind) {
+      x = -x;
+      y = -y;
+    }
+    const on = !behind && Math.abs(x) < 0.92 && Math.abs(y) < 0.92;
+    const m = this.rivalMarker;
+    m.onScreen = on;
+    if (!on) {
+      // push to the edge of the screen along the direction from the centre
+      const k = 0.9 / Math.max(Math.abs(x), Math.abs(y), 1e-3);
+      x *= k;
+      y *= k;
+    }
+    m.x = (x + 1) / 2;
+    m.y = (1 - y) / 2;
+    // off screen it rides the edge, but stays clear of the health bars (top) and the buttons and stick (bottom)
+    if (!on) m.y = Math.max(0.16, Math.min(0.62, m.y));
+    m.angle = Math.atan2(-y, x);
   }
 
   // ------------------------------------------------------------ what happened
@@ -508,9 +595,53 @@ export class DuelView {
     return 1 - Math.min(1, Math.hypot(dx, dz) / 25);
   }
 
-  private handleEvents(events: DuelEvent[], views: [FighterView, FighterView]) {
+  /** pain fades as you recover; low health keeps a little; a heartbeat and heavy breathing go with them */
+  private updateInjury(f: DuelFrame, dt: number) {
+    const me = f.views[this.opts.you];
+    const inj = this.injury;
+    const share = me.hp / me.maxHp;
+    inj.low = me.hp <= 0 ? 1 : Math.max(0, Math.min(1, (0.45 - share) / 0.4));
+    // the pain holds while you're on the ground, then ebbs away; still weak from a fall, it doesn't quite go
+    if (me.state !== "down" && me.state !== "rise") inj.pain *= Math.exp(-dt / 3.2);
+    if (me.weak) inj.pain = Math.max(inj.pain, 0.28);
+    inj.flash = Math.max(0, inj.flash - dt * 2.6);
+    const s = duelSettings();
+    this.sfx.setBodyVolume(s.bodyVolume);
+    if (f.phase !== "fight" || me.hp <= 0) return;
+    const now = performance.now();
+    const hurt = Math.max(inj.low, inj.pain * 0.85);
+    if (hurt > 0.22 && now > this.nextBeat) {
+      this.sfx.heartbeat(Math.min(1, hurt));
+      this.nextBeat = now + 60000 / (72 + 80 * hurt);
+    }
+    if ((me.exhausted || hurt > 0.4 || me.state === "down" || me.state === "rise") && now > this.nextBreath) {
+      this.sfx.breath(Math.min(1, 0.5 + hurt * 0.6), this.warriors[this.opts.you].who.sex === "f");
+      this.nextBreath = now + 1450 - hurt * 350;
+    }
+    // a champion who's out of breath drips with sweat
+    f.views.forEach((v, i) => {
+      if ((v.exhausted || v.st < v.maxSt * 0.15) && v.hp > 0 && Math.random() < 0.025) this.effects.sweat(new THREE.Vector3(v.x, 1.72 + v.y, v.z), 2);
+      void i;
+    });
+  }
+
+  private _t = new THREE.Vector3();
+  private updateTags(f: DuelFrame) {
+    const me = f.views[this.opts.you];
+    this.tags.length = 0;
+    f.views.forEach((v, i) => {
+      if (v.team === me.team) return;
+      const p = this._t.set(v.x, 1.98 + v.y, v.z);
+      const toCam = p.clone().sub(this.camera.position);
+      const ahead = toCam.dot(this.camera.getWorldDirection(new THREE.Vector3())) > 0;
+      p.project(this.camera);
+      const on = ahead && Math.abs(p.x) < 1 && Math.abs(p.y) < 1;
+      this.tags.push({ i, x: (p.x + 1) / 2, y: (1 - p.y) / 2, on, hp: v.hp, max: v.maxHp, target: i === me.target, down: v.state === "ko" });
+    });
+  }
+
+  private handleEvents(events: DuelEvent[], views: FighterView[]) {
     const you = this.opts.you;
-    const chest = (i: number) => new THREE.Vector3(views[i].x, 1.35 + views[i].y, views[i].z);
     const near = (i: number) => this.near(views[i]);
     const play = (k: SfxKind, v = 1) => this.sfx.play(k, v);
     for (const e of events) {
@@ -522,16 +653,42 @@ export class DuelView {
           play("charge", near(e.who));
           break;
         case "hit": {
-          const p = chest(e.target).lerp(this.warriors[e.who].tip, 0.35);
-          this.effects.sparks(p, e.heavy ? 16 : 8);
-          this.effects.dust(p.clone().setY(0.2), e.heavy);
-          this.warriors[e.target].react("hit");
+          const tv = views[e.target];
+          const zoneY = [1.3, 1.62, 1.28, 1.3, 0.55][e.zone] ?? 1.3;
+          const p = new THREE.Vector3(tv.x, zoneY + tv.y, tv.z).lerp(this.warriors[e.who].tip, 0.3);
+          const dir = new THREE.Vector3(tv.x - views[e.who].x, 0, tv.z - views[e.who].z).normalize();
+          // restrained: a few drops on a clean cut, more for a heavy blow; sparks where steel meets steel
+          if (!duelSettings().noBlood) this.effects.blood(p, dir, [0, 4, 6, 10, 14][e.sev] ?? 5);
+          else this.effects.dust(p, false);
+          this.effects.sparks(p, e.heavy ? 10 : 4);
+          if (tv.exhausted || tv.st < tv.maxSt * 0.3) this.effects.sweat(new THREE.Vector3(tv.x, 1.72 + tv.y, tv.z), 5);
+          this.warriors[e.target].react("hit", e.zone, e.sev);
           play(e.heavy || e.counter ? "heavyHit" : "hit", near(e.target));
           play("armor", near(e.target));
-          if (e.target === you) this.shake = e.heavy ? 0.8 : 0.4;
-          else if (e.heavy) this.shake = 0.3;
+          // a pain grunt (not on every scratch)
+          if (e.sev >= 2 || Math.random() < 0.5) this.sfx.voice(e.sev >= 3 ? "grunt" : "gasp", this.warriors[e.target].who.sex === "f", near(e.target));
+          if (e.target === you) {
+            this.shake = e.heavy ? 0.8 : 0.4;
+            this.injury.pain = Math.min(1, this.injury.pain + 0.2 + e.sev * 0.18);
+            if (e.sev >= 3 || e.zone === 1) this.injury.flash = Math.min(1, 0.55 + e.sev * 0.12);
+          } else if (e.heavy) this.shake = 0.3;
           break;
         }
+        case "down":
+          setTimeout(() => this.effects.fallDust(new THREE.Vector3(views[e.who].x, 0.05, views[e.who].z)), 280);
+          setTimeout(() => play("fall", near(e.who)), 300);
+          if (e.who === you) this.shake = 0.6;
+          break;
+        case "rise":
+          // groaning, pushing up off the ground
+          this.sfx.voice("groan", this.warriors[e.who].who.sex === "f", near(e.who));
+          break;
+        case "disarm":
+          setTimeout(() => play("drop", near(e.who)), 380);
+          break;
+        case "pickup":
+          play("pickup", near(e.who));
+          break;
         case "blocked": {
           const p = this.warriors[e.target].shieldAt.clone().lerp(this.warriors[e.who].tip, 0.25);
           this.effects.sparks(p, 12);
@@ -555,7 +712,7 @@ export class DuelView {
           this.shake = e.target === you ? 0.7 : 0.35;
           break;
         case "dodge":
-          this.effects.dust(new THREE.Vector3(views[e.who].x, 0.1, views[e.who].z), true);
+          setTimeout(() => this.effects.fallDust(new THREE.Vector3(views[e.who].x, 0.05, views[e.who].z)), 280);
           play("dodge", near(e.who));
           play("armor", near(e.who) * 0.7);
           break;
@@ -571,7 +728,7 @@ export class DuelView {
           play("switch", near(e.who));
           break;
         case "ko":
-          this.effects.dust(new THREE.Vector3(views[e.who].x, 0.1, views[e.who].z), true);
+          setTimeout(() => this.effects.fallDust(new THREE.Vector3(views[e.who].x, 0.05, views[e.who].z)), 280);
           play("ko");
           this.shake = 0.5;
           break;

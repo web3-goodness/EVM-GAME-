@@ -10,158 +10,24 @@
 
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { attackFor, CHARGE_MAX, SWITCH_TICKS, type FighterView, type WeaponId } from "../../game/duel";
-import { bannerTexture, MAT, plain, shade } from "../kit";
+import { attackFor, CHARGE_MAX, PICKUP_TICKS, SWITCH_TICKS, type FighterView, type WeaponId } from "../../game/duel";
+import { buildHumanHead, DEFAULT_APPEARANCE, skinMats, type Appearance } from "./character";
+import { buildArm, buildLeg, buildTorso, FORE, hand, outfitMats, outfitOf, SHIN, shieldModel, THIGH, UPPER, type Limb } from "./outfit";
+import { extrude, mats, mesh, P, type Mats, type SteelFinish } from "./parts";
 
 export interface WarriorLook {
   /** house colour (tabard, plume, shield) */
   cloth: string;
   crest: string | null;
-  /** polished steel, or blackened for the rival */
-  steel: "bright" | "dark";
+  /** armour finish */
+  steel: SteelFinish;
+  /** overall size, 1 = normal (a burly 1.05, a lean 0.97); visual only, the rules are the same for everyone */
+  build?: number;
+  /** face, hair, body and uniform (looks only) */
+  who?: Appearance;
 }
 
-// ------------------------------------------------------------------ materials
-
-function noiseNormalMap(seed: number, scale: number, strength: number): THREE.Texture {
-  const n = 256;
-  const c = document.createElement("canvas");
-  c.width = c.height = n;
-  const g = c.getContext("2d")!;
-  const h = new Float32Array(n * n);
-  let s = seed;
-  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  // a few octaves of blurred dents: hammered metal
-  for (let o = 0; o < 3; o++) {
-    const k = 8 << o;
-    const grid = Array.from({ length: k * k }, r);
-    for (let y = 0; y < n; y++)
-      for (let x = 0; x < n; x++) {
-        const fx = (x / n) * k;
-        const fy = (y / n) * k;
-        const x0 = Math.floor(fx) % k;
-        const y0 = Math.floor(fy) % k;
-        const x1 = (x0 + 1) % k;
-        const y1 = (y0 + 1) % k;
-        const tx = fx - Math.floor(fx);
-        const ty = fy - Math.floor(fy);
-        const sx = tx * tx * (3 - 2 * tx);
-        const sy = ty * ty * (3 - 2 * ty);
-        const v =
-          grid[y0 * k + x0] * (1 - sx) * (1 - sy) + grid[y0 * k + x1] * sx * (1 - sy) + grid[y1 * k + x0] * (1 - sx) * sy + grid[y1 * k + x1] * sx * sy;
-        h[y * n + x] += v / (1 << o);
-      }
-  }
-  const img = g.createImageData(n, n);
-  for (let y = 0; y < n; y++)
-    for (let x = 0; x < n; x++) {
-      const dx = h[y * n + ((x + 1) % n)] - h[y * n + ((x - 1 + n) % n)];
-      const dy = h[((y + 1) % n) * n + x] - h[((y - 1 + n) % n) * n + x];
-      const i = (y * n + x) * 4;
-      img.data[i] = 128 + dx * strength * 127;
-      img.data[i + 1] = 128 + dy * strength * 127;
-      img.data[i + 2] = 255;
-      img.data[i + 3] = 255;
-    }
-  g.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(scale, scale);
-  return t;
-}
-
-function mailNormalMap(): THREE.Texture {
-  // interlocking rings
-  const n = 128;
-  const c = document.createElement("canvas");
-  c.width = c.height = n;
-  const g = c.getContext("2d")!;
-  g.fillStyle = "rgb(128,128,255)";
-  g.fillRect(0, 0, n, n);
-  const ring = (cx: number, cy: number) => {
-    for (let a = 0; a < Math.PI * 2; a += 0.2) {
-      const x = cx + Math.cos(a) * 7;
-      const y = cy + Math.sin(a) * 7;
-      g.fillStyle = `rgb(${128 + Math.cos(a) * 110},${128 + Math.sin(a) * 110},200)`;
-      g.beginPath();
-      g.arc(x, y, 2.4, 0, Math.PI * 2);
-      g.fill();
-    }
-  };
-  for (let y = 0; y < n + 16; y += 12) for (let x = 0; x < n + 16; x += 16) ring(x + ((y / 12) % 2) * 8, y);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(6, 6);
-  return t;
-}
-
-let hammered: THREE.Texture | null = null;
-let mailNor: THREE.Texture | null = null;
-const matCache = new Map<string, THREE.Material>();
-
-function mats(look: WarriorLook) {
-  hammered ??= noiseNormalMap(7, 2, 0.9);
-  mailNor ??= mailNormalMap();
-  const key = `${look.cloth}|${look.steel}|${look.crest?.slice(0, 30)}`;
-  const get = <T extends THREE.Material>(k: string, make: () => T): T => {
-    const kk = `${key}|${k}`;
-    let m = matCache.get(kk) as T | undefined;
-    if (!m) matCache.set(kk, (m = make()));
-    return m;
-  };
-  const bright = look.steel === "bright";
-  return {
-    plate: get("plate", () => new THREE.MeshStandardMaterial({
-      color: bright ? "#b4b9bf" : "#4d5157", metalness: 1, roughness: bright ? 0.34 : 0.42, normalMap: hammered!, normalScale: new THREE.Vector2(0.35, 0.35),
-    })),
-    trim: get("trim", () => new THREE.MeshStandardMaterial({ color: bright ? "#c9a14a" : "#a7742f", metalness: 1, roughness: 0.3 })),
-    mail: get("mail", () => new THREE.MeshStandardMaterial({ color: bright ? "#80868c" : "#4a4d52", metalness: 0.9, roughness: 0.55, normalMap: mailNor!, normalScale: new THREE.Vector2(1.2, 1.2) })),
-    leather: get("leather", () => plain("#4a3322", 0.75)),
-    darkLeather: get("dleather", () => plain("#2a1d14", 0.8)),
-    cloth: get("cloth", () => new THREE.MeshStandardMaterial({ color: look.cloth, roughness: 0.92, side: THREE.DoubleSide })),
-    clothDark: get("clothd", () => new THREE.MeshStandardMaterial({ color: shade(look.cloth, -0.35), roughness: 0.92, side: THREE.DoubleSide })),
-    tabard: get("tabard", () => new THREE.MeshStandardMaterial({ map: bannerTexture(look.cloth, look.crest), roughness: 0.9, side: THREE.DoubleSide })),
-    shieldFace: get("shield", () => new THREE.MeshStandardMaterial({ map: bannerTexture(look.cloth, look.crest), roughness: 0.6, metalness: 0.05 })),
-    plume: get("plume", () => new THREE.MeshStandardMaterial({ color: shade(look.cloth, 0.1), roughness: 1 })),
-    slit: get("slit", () => plain("#050505", 1)),
-    blade: get("blade", () => new THREE.MeshStandardMaterial({ color: "#d9dde2", metalness: 1, roughness: 0.18 })),
-    wood: get("wood", () => MAT.darkWood()),
-    grip: get("grip", () => plain("#3b2717", 0.85)),
-  };
-}
-type Mats = ReturnType<typeof mats>;
-
-// ------------------------------------------------------------------ geometry helpers
-
-const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-/** Authoring space for poses: right, up, forward (the model faces +z, so its right is -x). */
-const P = (r: number, u: number, f: number) => new THREE.Vector3(-r, u, f);
-
-function lathe(points: [number, number][], seg = 24, depth = 1): THREE.BufferGeometry {
-  const g = new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), seg);
-  g.scale(1, 1, depth);
-  g.computeVertexNormals();
-  return g;
-}
-
-function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, at?: { x?: number; y?: number; z?: number; rx?: number; ry?: number; rz?: number; s?: number }) {
-  const m = new THREE.Mesh(geo, mat);
-  if (at) {
-    m.position.set(at.x ?? 0, at.y ?? 0, at.z ?? 0);
-    m.rotation.set(at.rx ?? 0, at.ry ?? 0, at.rz ?? 0);
-    if (at.s) m.scale.setScalar(at.s);
-  }
-  m.castShadow = true;
-  m.receiveShadow = true;
-  return m;
-}
-
-function extrude(shape: THREE.Shape, depth: number, bevel = 0.004): THREE.BufferGeometry {
-  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2, curveSegments: 12 });
-  g.translate(0, 0, -depth / 2);
-  g.computeVertexNormals();
-  return g;
-}
+export type { SteelFinish } from "./parts";
 
 // ------------------------------------------------------------------ weapons
 // Weapon space: the grip (right hand) at the origin, the haft/blade along +y, the cutting edge / striking face
@@ -297,193 +163,7 @@ function weaponModel(id: WeaponId, m: Mats): WeaponModel {
   }
 }
 
-function shieldModel(m: Mats): THREE.Group {
-  const g = new THREE.Group();
-  const heater = (w: number, h: number) => {
-    const s = new THREE.Shape();
-    s.moveTo(-w, h * 0.45);
-    s.lineTo(w, h * 0.45);
-    s.lineTo(w, h * 0.05);
-    s.quadraticCurveTo(w * 0.95, -h * 0.35, 0, -h * 0.55);
-    s.quadraticCurveTo(-w * 0.95, -h * 0.35, -w, h * 0.05);
-    s.closePath();
-    return s;
-  };
-  const back = extrude(heater(0.27, 0.68), 0.03, 0.01);
-  g.add(mesh(back, m.plate));
-  const faceGeo = new THREE.ShapeGeometry(heater(0.245, 0.62), 16);
-  const uv = faceGeo.attributes.uv as THREE.BufferAttribute;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) + 0.245) / 0.49, (uv.getY(i) + 0.37) / 0.68);
-  g.add(mesh(faceGeo, m.shieldFace, { z: 0.026 }));
-  // a steel rim along the top edge, and the boss
-  g.add(mesh(new THREE.BoxGeometry(0.56, 0.022, 0.05), m.trim, { y: 0.305, z: 0.008 }));
-  g.add(mesh(new THREE.SphereGeometry(0.045, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), m.trim, { z: 0.03, rx: Math.PI / 2 }));
-  // enarmes (straps) on the back
-  g.add(mesh(new THREE.BoxGeometry(0.2, 0.035, 0.02), m.leather, { y: 0.05, z: -0.03 }));
-  g.add(mesh(new THREE.BoxGeometry(0.035, 0.2, 0.02), m.leather, { y: -0.04, z: -0.03 }));
-  return g;
-}
-
-// ------------------------------------------------------------------ gauntlet (fist around a grip along +y)
-
-function gauntlet(m: Mats, left: boolean): THREE.Group {
-  const g = new THREE.Group();
-  const side = left ? -1 : 1;
-  // back of the hand plate, behind the grip (-x side is the knuckles' direction)
-  g.add(mesh(new THREE.BoxGeometry(0.035, 0.092, 0.07), m.plate, { x: -0.04 * side, y: 0, z: -0.012 }));
-  // palm (leather) on the other side
-  g.add(mesh(new THREE.BoxGeometry(0.03, 0.088, 0.055), m.darkLeather, { x: 0.0, y: 0, z: -0.04 }));
-  // four fingers curled around the grip, each in three segments
-  for (let f = 0; f < 4; f++) {
-    const y = 0.034 - f * 0.023;
-    const r = 0.028;
-    for (let k = 0; k < 3; k++) {
-      const a = -0.9 + k * 1.05; // around the grip
-      const seg = mesh(new THREE.BoxGeometry(0.02, 0.019, 0.028), k === 0 ? m.plate : m.darkLeather);
-      seg.position.set(Math.cos(a + Math.PI * 0.65) * r * side, y, Math.sin(a + Math.PI * 0.65) * r + 0.004);
-      seg.rotation.y = -(a + Math.PI * 0.65) * side;
-      g.add(seg);
-    }
-  }
-  // thumb wrapping over the fingers
-  g.add(mesh(new THREE.BoxGeometry(0.022, 0.05, 0.022), m.plate, { x: 0.02 * side, y: 0.05, z: 0.02, rz: 0.5 * side }));
-  // flared cuff
-  g.add(mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.07, 12, 1, true), m.plate, { x: -0.035 * side, y: -0.075, z: -0.02, rz: 0.15 * side }));
-  return g;
-}
-
-// ------------------------------------------------------------------ the body
-
 const HIP_H = 0.98;
-const UPPER = 0.3;
-const FORE = 0.27;
-const THIGH = 0.46;
-const SHIN = 0.45;
-
-interface Limb {
-  a: THREE.Object3D;
-  b: THREE.Object3D;
-  end: THREE.Object3D;
-}
-
-function buildArm(m: Mats, left: boolean): Limb {
-  const a = new THREE.Object3D();
-  const b = new THREE.Object3D();
-  const end = new THREE.Object3D();
-  b.position.y = -UPPER;
-  end.position.y = -FORE;
-  a.add(b);
-  b.add(end);
-  // upper arm: mail sleeve with a rerebrace plate
-  a.add(mesh(new THREE.CapsuleGeometry(0.06, UPPER - 0.08, 4, 12), m.mail, { y: -UPPER / 2 }));
-  a.add(mesh(new THREE.CylinderGeometry(0.067, 0.061, UPPER * 0.6, 14, 1, true, Math.PI * 0.15, Math.PI * 1.4), m.plate, { y: -UPPER * 0.55 }));
-  // couter (elbow cop) with a fan
-  b.add(mesh(new THREE.SphereGeometry(0.064, 14, 10), m.plate, { z: -0.01 }));
-  b.add(mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.012, 16, 1, false, 0, Math.PI), m.plate, { x: left ? 0.045 : -0.045, rz: Math.PI / 2, ry: left ? 0 : Math.PI }));
-  // forearm: vambrace
-  b.add(mesh(new THREE.CapsuleGeometry(0.05, FORE - 0.08, 4, 12), m.mail, { y: -FORE / 2 }));
-  b.add(mesh(new THREE.CylinderGeometry(0.06, 0.05, FORE * 0.72, 14), m.plate, { y: -FORE * 0.5 }));
-  return { a, b, end };
-}
-
-function buildLeg(m: Mats): Limb & { foot: THREE.Object3D } {
-  const a = new THREE.Object3D();
-  const b = new THREE.Object3D();
-  const end = new THREE.Object3D();
-  const foot = new THREE.Object3D();
-  b.position.y = -THIGH;
-  end.position.y = -SHIN;
-  a.add(b);
-  b.add(end);
-  end.add(foot);
-  a.add(mesh(new THREE.CapsuleGeometry(0.08, THIGH - 0.1, 4, 12), m.mail, { y: -THIGH / 2 }));
-  // cuisse (thigh plate, front)
-  a.add(mesh(new THREE.CylinderGeometry(0.092, 0.077, THIGH * 0.72, 14, 1, true, -Math.PI * 0.6, Math.PI * 1.2), m.plate, { y: -THIGH * 0.5 }));
-  // poleyn (knee cop) with side wing
-  b.add(mesh(new THREE.SphereGeometry(0.068, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.7), m.plate, { z: 0.02, rx: Math.PI / 2 }));
-  b.add(mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.012, 14, 1, false, 0, Math.PI), m.plate, { x: 0.06, z: 0.01, rz: Math.PI / 2 }));
-  // greave
-  b.add(mesh(new THREE.CylinderGeometry(0.068, 0.054, SHIN * 0.86, 14), m.plate, { y: -SHIN * 0.5 }));
-  // sabaton: a pointed steel shoe
-  const s = new THREE.Shape();
-  s.moveTo(-0.07, 0);
-  s.lineTo(0.17, 0);
-  s.quadraticCurveTo(0.2, 0.012, 0.16, 0.035);
-  s.quadraticCurveTo(0.08, 0.07, 0.02, 0.1);
-  s.lineTo(-0.07, 0.1);
-  s.closePath();
-  const sab = extrude(s, 0.085, 0.012);
-  sab.rotateY(-Math.PI / 2);
-  foot.add(mesh(sab, m.plate, { y: -0.075 }));
-  return { a, b, end, foot };
-}
-
-function buildTorso(m: Mats, chest: THREE.Object3D, spine: THREE.Object3D, hips: THREE.Object3D) {
-  // breastplate (front) and backplate, one lathe, flattened front-to-back
-  chest.add(
-    mesh(
-      lathe([[0.001, -0.32], [0.16, -0.32], [0.172, -0.22], [0.192, -0.08], [0.206, 0.05], [0.202, 0.14], [0.17, 0.2], [0.1, 0.235], [0.001, 0.24]], 28, 0.72),
-      m.plate,
-    ),
-  );
-  // a raised medial ridge and a gold neckline
-  chest.add(mesh(new THREE.BoxGeometry(0.014, 0.42, 0.02), m.plate, { y: -0.05, z: 0.142 }));
-  chest.add(mesh(new THREE.TorusGeometry(0.105, 0.012, 8, 24, Math.PI), m.trim, { y: 0.2, z: 0.03, rx: -1.1 }));
-  // tabard: front and back panels hanging from the shoulders over the plate
-  const panel = (front: boolean) => {
-    const geo = new THREE.CylinderGeometry(0.212, 0.23, 0.5, 12, 4, true, front ? -0.75 : Math.PI - 0.75, 1.5);
-    const p = mesh(geo, front ? m.tabard : m.cloth, { y: -0.08 });
-    p.scale.z = 0.76;
-    return p;
-  };
-  chest.add(panel(true), panel(false));
-  // gorget
-  chest.add(mesh(new THREE.CylinderGeometry(0.075, 0.12, 0.09, 18), m.plate, { y: 0.255 }));
-  // pauldrons: three overlapping lames each side
-  for (const side of [-1, 1]) {
-    for (let k = 0; k < 3; k++) {
-      const l = mesh(new THREE.SphereGeometry(0.115 - k * 0.012, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), m.plate);
-      l.position.set(side * (0.205 + k * 0.012), 0.2 - k * 0.055, 0);
-      l.rotation.z = -side * (0.55 + k * 0.15);
-      l.scale.set(1, 0.75, 1.05);
-      chest.add(l);
-    }
-    const rim = mesh(new THREE.TorusGeometry(0.103, 0.008, 6, 20), m.trim, { x: side * 0.205, y: 0.2, rz: -side * 0.55, rx: Math.PI / 2 });
-    rim.scale.set(1, 1.05, 0.75);
-    chest.add(rim);
-  }
-  // fauld: lames around the belly, then belt
-  for (let k = 0; k < 3; k++) {
-    spine.add(mesh(new THREE.CylinderGeometry(0.168 + k * 0.006, 0.172 + k * 0.008, 0.06, 22, 1, true), m.plate, { y: 0.0 - k * 0.05, s: 1 }));
-  }
-  spine.children.slice(-3).forEach((c) => (c.scale.z = 0.74));
-  hips.add(mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 22), m.leather, { y: -0.02 }));
-  hips.children[hips.children.length - 1].scale.z = 0.75;
-  hips.add(mesh(new THREE.BoxGeometry(0.06, 0.05, 0.02), m.trim, { y: -0.02, z: 0.137 }));
-  // mail skirt under the tabard
-  const skirt = mesh(new THREE.CylinderGeometry(0.19, 0.24, 0.3, 20, 1, true), m.mail, { y: -0.18 });
-  skirt.scale.z = 0.8;
-  hips.add(skirt);
-}
-
-function buildHead(m: Mats, head: THREE.Object3D) {
-  // great helm: a barrel with a domed top
-  const helm = lathe([[0.001, 0.17], [0.07, 0.165], [0.11, 0.14], [0.128, 0.09], [0.13, 0.0], [0.128, -0.09], [0.12, -0.13], [0.001, -0.13]], 28, 1.05);
-  head.add(mesh(helm, m.plate, { y: 0.02 }));
-  // eye slits (vision), breaths, and a gold cross on the face
-  head.add(mesh(new THREE.BoxGeometry(0.2, 0.014, 0.03), m.slit, { y: 0.045, z: 0.124 }));
-  head.add(mesh(new THREE.BoxGeometry(0.2, 0.006, 0.02), m.trim, { y: 0.065, z: 0.131 }));
-  for (let i = 0; i < 5; i++) head.add(mesh(new THREE.BoxGeometry(0.008, 0.008, 0.02), m.slit, { x: 0.035 + (i % 3) * 0.022, y: -0.03 - Math.floor(i / 3) * 0.025, z: 0.126 }));
-  head.add(mesh(new THREE.BoxGeometry(0.016, 0.2, 0.012), m.trim, { y: -0.01, z: 0.137 }));
-  head.add(mesh(new THREE.BoxGeometry(0.12, 0.014, 0.012), m.trim, { y: 0.115, z: 0.12 }));
-  // plume of horsehair sweeping back
-  const curve = new THREE.CatmullRomCurve3([V(0, 0.16, 0.03), V(0, 0.24, -0.03), V(0, 0.22, -0.15), V(0, 0.1, -0.26), V(0, -0.05, -0.3)]);
-  const tube = new THREE.TubeGeometry(curve, 20, 0.035, 8, false);
-  tube.scale(0.45, 1, 1); // flatten the plume into a crest
-  tube.computeVertexNormals();
-  head.add(mesh(tube, m.plume));
-  head.add(mesh(new THREE.CylinderGeometry(0.02, 0.026, 0.04, 10), m.trim, { y: 0.17, z: 0.02 }));
-}
 
 // ------------------------------------------------------------------ poses
 
@@ -649,6 +329,8 @@ function sampleAttack(keys: Key[], guard: Key, s: number, out: Pose): Pose {
 
 // ------------------------------------------------------------------ IK
 
+const _cu = new THREE.Vector3();
+const _cf = new THREE.Vector3();
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
@@ -776,7 +458,10 @@ export class Warrior {
   private legL: Limb & { foot: THREE.Object3D };
   private handR: THREE.Group;
   private handL: THREE.Group;
-  private tabardFront: THREE.Object3D;
+  private skirtFront: THREE.Object3D[] = [];
+  private skirtBack: THREE.Object3D[] = [];
+  private cape: THREE.Object3D | null = null;
+  readonly who: Appearance;
   private mats: Mats;
   /** weapon models are made the first time they are drawn */
   private weapons = new Map<WeaponId, WeaponModel>();
@@ -807,8 +492,14 @@ export class Warrior {
   private trailPts: THREE.Vector3[] = [];
 
   constructor(look: WarriorLook, first: WeaponId = "sword") {
-    const m = mats(look);
+    const who = look.who ?? DEFAULT_APPEARANCE;
+    this.who = who;
+    // the Dark Fortress is always in blackened steel
+    const m = mats(who.uniform === "dark" ? { ...look, steel: "dark" } : look);
     this.mats = m;
+    const sk = skinMats(who);
+    const o = outfitMats(look, who, m, sk);
+    this.root.scale.setScalar(Math.max(0.9, Math.min(1.06, (look.build ?? 1) * (who.sex === "f" ? 0.955 : 1))));
     this.root.add(this.body);
     this.body.add(this.hips);
     this.hips.position.y = HIP_H;
@@ -819,42 +510,35 @@ export class Warrior {
     this.chest.add(this.neck);
     this.neck.position.y = 0.29;
     this.neck.add(this.head);
-    this.head.position.y = 0.11;
-    this.neck.add(mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.12, 12), m.mail, { y: 0.03 }));
-    buildTorso(m, this.chest, this.spine, this.hips);
-    buildHead(m, this.head);
+    // a human head (smaller than the old great helm) sits a little lower on the neck
+    this.head.position.y = 0.075;
+    if (outfitOf(who.uniform).gorget) this.neck.add(mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.12, 12), m.mail, { y: 0.03 }));
+    const torso = buildTorso(m, o, who, this.chest, this.spine, this.hips);
+    this.skirtFront = torso.swingFront;
+    this.skirtBack = torso.swingBack;
+    this.cape = torso.cape;
+    buildHumanHead(this.head, who, sk, { plate: m.plate, trim: m.trim, cloth: who.uniform === "desert" ? o.wrap : m.cloth, leather: who.uniform === "desert" ? o.sash : m.leather, plume: m.plume });
 
-    this.shoulderR.position.set(-0.215, 0.18, 0);
-    this.shoulderL.position.set(0.215, 0.18, 0);
+    const sh = who.sex === "f" ? 0.192 : 0.215;
+    this.shoulderR.position.set(-sh, 0.18, 0);
+    this.shoulderL.position.set(sh, 0.18, 0);
     this.chest.add(this.shoulderR, this.shoulderL);
-    this.armR = buildArm(m, false);
-    this.armL = buildArm(m, true);
+    this.armR = buildArm(m, o, who, false);
+    this.armL = buildArm(m, o, who, true);
     this.shoulderR.add(this.armR.a);
     this.shoulderL.add(this.armL.a);
 
-    this.legR = buildLeg(m);
-    this.legL = buildLeg(m);
+    this.legR = buildLeg(m, o, who);
+    this.legL = buildLeg(m, o, who);
     this.legR.a.position.set(-0.105, -0.05, 0);
     this.legL.a.position.set(0.105, -0.05, 0);
     this.hips.add(this.legR.a, this.legL.a);
 
-    // tabard skirt panels below the belt (they swing with the legs)
-    this.tabardFront = new THREE.Object3D();
-    this.tabardFront.position.set(0, -0.04, 0.12);
-    const tf = mesh(new THREE.PlaneGeometry(0.3, 0.46, 1, 4), m.tabard, { y: -0.23 });
-    const uv = tf.geometry.attributes.uv as THREE.BufferAttribute;
-    for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * 0.4);
-    this.tabardFront.add(tf);
-    const tb = new THREE.Object3D();
-    tb.position.set(0, -0.04, -0.12);
-    tb.add(mesh(new THREE.PlaneGeometry(0.32, 0.46, 1, 4), m.cloth, { y: -0.23 }));
-    this.hips.add(this.tabardFront, tb);
-
     // hands, weapon and shield live in root-space groups positioned each frame
-    this.handR = gauntlet(m, false);
-    this.handL = gauntlet(m, true);
+    this.handR = hand(m, o, who, false);
+    this.handL = hand(m, o, who, true);
     this.root.add(this.handR, this.handL);
-    this.shield = shieldModel(m);
+    this.shield = shieldModel(m, o, outfitOf(who.uniform).shield);
     this.root.add(this.shield);
     mergeStatic(this.root);
     this.weaponModel(first);
@@ -906,10 +590,43 @@ export class Warrior {
     return this.current;
   }
 
-  /** A blow landed on the shield, or on the body: a jolt that eases out. */
-  react(kind: "blocked" | "hit") {
+  /**
+   * A blow landed on the shield, or on the body: a jolt that eases out. On the body it depends on where (1 head:
+   * snapped back; 2 torso: doubled over; 3 arm: the weapon arm flung back; 4 leg: the leg buckles) and how hard.
+   */
+  react(kind: "blocked" | "hit", zone = 2, sev = 1) {
     if (kind === "blocked") this.shieldKick = 1;
-    else this.hitKick = 1;
+    else {
+      this.hitKick = 1;
+      this.hitZone = zone;
+      this.hitSev = [0, 0.6, 0.85, 1.1, 1.35][sev] ?? 1;
+      this.hitSide = Math.random() < 0.5 ? -1 : 1;
+    }
+  }
+  private hitZone = 2;
+  private hitSev = 1;
+  /** the weapon lying on the floor after a knockdown (in world space; DuelView adds it to the scene) */
+  readonly dropGroup = new THREE.Group();
+  private dropShown: WeaponId | null = null;
+  private showDrop(drop: FighterView["drop"]) {
+    const id = drop?.weapon ?? null;
+    if (id !== this.dropShown) {
+      this.dropGroup.clear();
+      this.dropShown = id;
+      if (id) {
+        const w = weaponModel(id, this.mats);
+        mergeStatic(w.group);
+        w.group.traverse((o) => (o.castShadow = true));
+        // lying flat on the stones
+        w.group.rotation.set(0, 0, Math.PI / 2);
+        w.group.position.y = 0.035;
+        this.dropGroup.add(w.group);
+      }
+    }
+    if (drop) {
+      this.dropGroup.position.set(drop.x, 0, drop.z);
+      this.dropGroup.rotation.y = (drop.x * 7 + drop.z * 3) % (Math.PI * 2);
+    }
   }
 
   /**
@@ -929,7 +646,12 @@ export class Warrior {
     this.footfall = false;
     if (f.state === "attack") {
       const a = attackFor(wid, f.heavy, f.combo);
-      const s = t < a.windup ? t / a.windup : t < a.windup + a.active ? 1 + (t - a.windup) / a.active : 2 + Math.min(1, (t - a.windup - a.active) / a.recover);
+      // The rules let a blow land from the first tick of the strike, and what you see runs a tick behind: so the
+      // downswing starts a little before the strike window and eases out, and the blade is well into its arc (not
+      // still raised) on the tick the blow lands. The timing of the attack itself is unchanged.
+      const lead = Math.min(3, a.windup * 0.3);
+      const w0 = a.windup - lead;
+      const s = t < w0 ? t / w0 : t < a.windup + a.active ? 2 - Math.pow(1 - (t - w0) / (a.active + lead), 2.6) : 2 + Math.min(1, (t - a.windup - a.active) / a.recover);
       const keys = f.heavy ? st.heavy : st.light[Math.min(f.combo, st.light.length - 1)];
       target = sampleAttack(keys, st.guard, s, this.pose);
       shield = SHIELD.attack;
@@ -964,6 +686,13 @@ export class Warrior {
         ? { hand: P(0.16, 1.66, -0.16), dir: P(0.12, 0.55, -0.82).normalize(), twist: 0.35, lean: 0.02, drop: 0.02, step: 0 }
         : { hand: P(0.3, 0.9, -0.14), dir: P(0.18, -0.9, -0.35).normalize(), twist: 0.3, lean: 0.06, drop: 0.04, step: 0 };
       target = lerpPose(keyPose(st.guard), sheath, k, this.pose);
+    } else if (f.state === "pickup") {
+      // kneel, reach down to the weapon on the ground, and come up with it
+      const k = Math.sin(clamp01(t / PICKUP_TICKS) * Math.PI);
+      target = lerpPose(keyPose(st.guard), { hand: P(0.24, 0.32, 0.5), dir: P(0.1, 0.2, 1).normalize(), twist: 0.2, lean: 0.55, drop: 0.42, step: 0.1 }, Math.min(1, k * 1.4), this.pose);
+    } else if (f.state === "down" || f.state === "rise") {
+      // arms out to break the fall; then pushing up off the ground
+      target = lerpPose(keyPose(st.guard), { hand: P(0.42, 0.85, -0.05), dir: P(0.4, 0.5, 0.5).normalize(), twist: 0, lean: 0, drop: 0, step: 0 }, f.state === "down" ? 1 : 1 - clamp01((t - 10) / 18), this.pose);
     } else if (f.state === "stunned") {
       const k = Math.sin(clamp01(t / Math.max(1, f.stun)) * Math.PI);
       target = lerpPose(keyPose(st.guard), { hand: P(0.45, 1.6, -0.25), dir: P(0.3, 0.8, -0.5).normalize(), twist: 0.4, lean: -0.3, drop: 0.08, step: -0.15 }, Math.min(1, k * 1.6), this.pose);
@@ -994,8 +723,9 @@ export class Warrior {
 
     // ---------------- body: hips height, lean and twist; hit reactions; jumping; slides; knock-outs
     if (f.state !== this.lastState) {
-      if (f.state === "stagger") {
+      if (f.state === "stagger" && this.hitKick < 0.5) {
         this.hitKick = 1;
+        this.hitZone = f.zone || 2;
         this.hitSide = Math.random() < 0.5 ? -1 : 1;
       }
       if (f.state === "ko") this.koFall = 0;
@@ -1005,11 +735,34 @@ export class Warrior {
     let drop = pose.drop + 0.09;
     let lean = pose.lean + 0.04 - kick * 0.08;
     let twist = pose.twist;
-    if (f.state === "stagger") {
-      const kk = Math.sin(clamp01(t / Math.max(1, f.stun)) * Math.PI);
-      lean -= 0.35 * kk;
-      twist += 0.35 * this.hitSide * kk;
-      drop += 0.06 * kk;
+    let headBack = 0;
+    let hipTilt = 0;
+    // the reaction to a blow, by where it landed and how hard
+    const hk = this.hitKick * this.hitKick * this.hitSev;
+    const kk = f.state === "stagger" ? Math.sin(clamp01(t / Math.max(1, f.stun)) * Math.PI) * this.hitSev : 0;
+    const r = Math.max(hk * 0.8, kk);
+    if (r > 0) {
+      switch (this.hitZone) {
+        case 1: // head: snapped back, staggering
+          headBack = 0.65 * r;
+          lean -= 0.28 * r;
+          twist += 0.25 * this.hitSide * r;
+          break;
+        case 3: // arm: the weapon arm flung back, the body turned with it
+          twist += 0.45 * r;
+          lean -= 0.1 * r;
+          pose.hand.add(_e.copy(P(0.12, -0.08, -0.22)).multiplyScalar(r));
+          break;
+        case 4: // leg: it buckles; the hips drop to one side
+          drop += 0.14 * r;
+          hipTilt = 0.18 * this.hitSide * r;
+          lean += 0.12 * r;
+          break;
+        default: // torso: winded, folding over the blow
+          lean += 0.3 * r;
+          drop += 0.07 * r;
+          twist += 0.15 * this.hitSide * r;
+      }
     }
     let slide = false;
     if (f.state === "dodge") {
@@ -1028,6 +781,37 @@ export class Warrior {
     this.body.position.set(0, f.y, 0);
     this.body.rotation.set(0, 0, 0);
 
+    let kneel = 0;
+    if (f.state === "down") {
+      // thrown off the feet: falls back onto the ground, lies there a moment, breathing hard
+      const fall = smooth(clamp01(t / 11));
+      this.body.rotation.x = -1.48 * fall;
+      this.body.position.y = 0.12 * fall;
+      this.body.position.z = -0.3 * fall;
+      drop += 0.3 * smooth(clamp01(t / 5)) * (1 - fall);
+      if (fall >= 1) this.body.position.y += Math.sin(t * 0.45) * 0.008;
+    } else if (f.state === "rise") {
+      // sit up, onto one knee, push up, and back to the stance
+      const K = [
+        [0, -1.48, 0.12, -0.3, 0.0, 0.0, 0],
+        [9, -0.25, 0.0, -0.22, 0.6, 0.75, 0.5],
+        [19, 0, 0.0, -0.1, 0.43, 0.38, 1],
+        [30, 0, 0, 0, 0, 0, 0],
+      ];
+      let a = 0;
+      while (a < K.length - 2 && K[a + 1][0] <= t) a++;
+      const e = smooth(clamp01((t - K[a][0]) / (K[a + 1][0] - K[a][0])));
+      const at = (c: number) => K[a][c] + (K[a + 1][c] - K[a][c]) * e;
+      this.body.rotation.x = at(1);
+      this.body.position.y = at(2);
+      this.body.position.z = at(3);
+      drop += at(4);
+      lean += at(5);
+      kneel = at(6);
+    } else if (f.state === "pickup") {
+      kneel = Math.sin(clamp01(t / PICKUP_TICKS) * Math.PI);
+    }
+
     if (f.state === "ko") {
       // buckle at the knees, then fall back
       this.koFall = Math.min(1, this.koFall + dt * 1.1);
@@ -1041,19 +825,19 @@ export class Warrior {
     }
 
     this.hips.position.set(0, HIP_H - drop, -0.02 + pose.step * 0.35);
-    this.hips.rotation.set(0, -twist * 0.35, 0);
+    this.hips.rotation.set(0, -twist * 0.35, hipTilt);
     this.spine.rotation.set(lean * 0.5, -twist * 0.35, 0);
     this.chest.rotation.set(lean * 0.5 + this.hitKick * -0.15, -twist * 0.45, this.hitKick * 0.1 * this.hitSide);
     // head stays on the opponent
     this.root.updateMatrixWorld(true);
     const localOpp = this.root.worldToLocal(_a.copy(toOpp).add(this.root.position).setY(1.6));
     const look = Math.atan2(localOpp.x, localOpp.z);
-    this.neck.rotation.set(-lean * 0.6, Math.max(-0.7, Math.min(0.7, look + twist * 0.8)), 0);
+    this.neck.rotation.set(-lean * 0.6 - headBack, Math.max(-0.7, Math.min(0.7, look + twist * 0.8)), 0);
 
     // ---------------- legs: feet planted in a fighting stance, stepping as the fighter moves
     // Stride grows with speed (a walk, a jog, a run, a sprint), and the foot on the ground moves back at exactly
     // the body's speed, so the feet never skate.
-    const moving = f.speed > 0.25 && f.state !== "dodge" && f.state !== "jump" && f.state !== "ko";
+    const moving = f.speed > 0.25 && !["dodge", "jump", "ko", "down", "rise", "pickup"].includes(f.state);
     const stride = f.lock && !f.sprint ? 0.85 + 0.14 * f.speed : 1.0 + 0.26 * f.speed;
     if (moving) this.phase += (f.speed * dt * Math.PI * 2) / stride;
     const amp = moving ? stride / (Math.PI * 2) : 0;
@@ -1075,6 +859,12 @@ export class Warrior {
         if (left) base.copy(P(-0.12, 0.06, 0.55));
         else base.copy(P(0.2, 0, -0.15));
       }
+      if (kneel > 0) {
+        // on one knee: the left foot planted forward, the right knee down behind
+        const k = kneel;
+        if (left) base.lerp(P(-0.16, 0, 0.36), k);
+        else base.lerp(P(0.16, 0.02, -0.42), k);
+      }
       if (f.state === "jump") {
         const p = clamp01(t / 20);
         const tuck = Math.sin(p * Math.PI);
@@ -1094,8 +884,25 @@ export class Warrior {
       _q.multiply(_q2.setFromAxisAngle(_y.set(0, 1, 0), left ? -0.25 : 0.35));
       setWorldQuat(leg.foot, _q);
     }
-    // tabard panels follow the thighs a little
-    this.tabardFront.rotation.x = Math.min(0, Math.min(this.legL.a.rotation.x, this.legR.a.rotation.x)) * 0.6 - 0.05;
+    // skirt panels follow the thighs a little; a cape streams back with speed
+    // (only a little: cloth hangs, it doesn't fly out like a board)
+    const fwdSwing = Math.max(-0.38, Math.min(0, Math.min(this.legL.a.rotation.x, this.legR.a.rotation.x)) * 0.45 - 0.05);
+    const backSwing = Math.min(0.3, Math.max(0, Math.max(this.legL.a.rotation.x, this.legR.a.rotation.x)) * 0.35 + 0.04);
+    for (const p of this.skirtFront) p.rotation.x = fwdSwing;
+    for (const p of this.skirtBack) p.rotation.x = backSwing;
+    if (this.cape) {
+      const want = Math.min(0.9, f.speed * 0.085) + Math.sin(performance.now() * 0.002) * 0.02;
+      this.capeSwing += (want - this.capeSwing) * (1 - Math.exp(-dt * 4));
+      // it hangs from the shoulders: when the chest bends forward (kneeling, reaching down) it stays near vertical
+      const par = this.cape.parent;
+      let lean = 0;
+      if (par) {
+        const up = _cu.setFromMatrixColumn(par.matrixWorld, 1).normalize();
+        const fwd = _cf.setFromMatrixColumn(this.body.matrixWorld, 2).normalize();
+        lean = Math.max(0, Math.min(1.3, Math.atan2(up.dot(fwd), up.y)));
+      }
+      this.cape.rotation.x = this.capeSwing - lean * 0.85;
+    }
 
     // ---------------- weapon: grip where the pose says; edge leads the motion
     this.root.updateMatrixWorld(true);
@@ -1118,7 +925,8 @@ export class Warrior {
     const wq = this.wq.setFromRotationMatrix(_m);
     const invRoot = this.root.getWorldQuaternion(this.invRoot).invert();
     const localQ = this.localQ.copy(invRoot).multiply(wq);
-    for (const [id, w] of this.weapons) w.group.visible = id === wid;
+    for (const [id, w] of this.weapons) w.group.visible = id === wid && !f.disarmed;
+    this.showDrop(f.drop);
     weapon.group.position.copy(this.root.worldToLocal(_e.copy(reached)));
     weapon.group.quaternion.copy(localQ);
     this.handR.position.copy(weapon.group.position);
@@ -1148,6 +956,7 @@ export class Warrior {
     this.updateTrail(f, weapon);
   }
 
+  private capeSwing = 0;
   private reachR = new THREE.Vector3();
   private reachL = new THREE.Vector3();
   private wq = new THREE.Quaternion();
@@ -1197,6 +1006,10 @@ export class Warrior {
   }
 
   dispose() {
+    this.dropGroup.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) m.geometry.dispose();
+    });
     this.root.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) m.geometry.dispose();

@@ -4,7 +4,7 @@
 
 export type SfxKind =
   | "swing" | "heavySwing" | "hit" | "heavyHit" | "block" | "parry" | "guardbreak" | "dodge" | "land" | "ko" | "fight" | "switch"
-  | "draw" | "charge" | "step" | "armor" | "victory" | "defeat";
+  | "draw" | "charge" | "step" | "armor" | "victory" | "defeat" | "fall" | "drop" | "pickup";
 type Kind = SfxKind;
 
 export class Sfx {
@@ -220,6 +220,22 @@ export class Sfx {
       case "defeat":
         [196, 185, 146.8].forEach((fr, i) => this.horn(t + i * 0.32, fr, 0.6, 0.07));
         break;
+      case "fall":
+        // a body in armour hitting the flagstones
+        this.thud(t, 62, 0.4, 0.8 * v);
+        this.burst(t, 0.25, 500, 0.8, 0.3 * v, "lowpass", 150);
+        this.ring(t + 0.02, [1700, 2900, 4100], 0.25, 0.04 * v);
+        this.ring(t + 0.12, [2100, 3500], 0.18, 0.025 * v);
+        break;
+      case "drop":
+        // steel clattering onto stone, bouncing twice
+        [0, 0.16, 0.27].forEach((d, i) => this.ring(t + d, [2600 + Math.random() * 500, 4100, 5900], 0.3 / (i + 1), (0.09 / (i + 1)) * v));
+        this.burst(t, 0.08, 3000, 2, 0.15 * v);
+        break;
+      case "pickup":
+        this.burst(t, 0.22, 2400, 3, 0.08 * v, "bandpass", 4200);
+        this.ring(t + 0.18, [3000, 4400], 0.2, 0.03 * v);
+        break;
       case "ko":
         this.thud(t, 70, 0.6, 0.9);
         this.cheer(1.6);
@@ -228,6 +244,83 @@ export class Sfx {
         this.ring(t, [220, 330, 440], 1.4, 0.18);
         this.cheer(1);
         break;
+    }
+  }
+
+  /**
+   * A voice: a pain grunt (short), or a groan while getting up (long). Synthesised: a buzzing glottal tone
+   * through two vowel formants, with breath noise; a woman's voice is pitched higher.
+   */
+  voice(kind: "grunt" | "groan" | "gasp", female: boolean, near = 1) {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.01;
+    const v = Math.max(0.25, Math.min(1, near));
+    const dur = kind === "groan" ? 0.75 : kind === "gasp" ? 0.22 : 0.26 + Math.random() * 0.08;
+    const f0 = (female ? 215 : 118) * (0.92 + Math.random() * 0.16);
+    const o = ctx.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(f0 * (kind === "groan" ? 0.95 : 1.18), t);
+    if (kind === "groan") {
+      o.frequency.linearRampToValueAtTime(f0 * 1.08, t + dur * 0.45);
+      o.frequency.linearRampToValueAtTime(f0 * 0.85, t + dur);
+    } else o.frequency.exponentialRampToValueAtTime(f0 * 0.78, t + dur);
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.exponentialRampToValueAtTime((kind === "gasp" ? 0.05 : 0.11) * v, t + 0.03);
+    out.gain.setValueAtTime((kind === "gasp" ? 0.05 : 0.11) * v, t + dur * 0.55);
+    out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const vowel = kind === "groan" ? [520, 900] : [650, 1150];
+    for (const [i, fr] of vowel.entries()) {
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = fr * (female ? 1.15 : 1);
+      bp.Q.value = 6;
+      const g = ctx.createGain();
+      g.gain.value = i ? 0.5 : 1;
+      if (kind !== "gasp") o.connect(bp).connect(g).connect(out);
+    }
+    out.connect(this.master!);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+    this.burst(t, dur * 0.9, female ? 1800 : 1300, 1.2, (kind === "gasp" ? 0.08 : 0.04) * v);
+  }
+
+  private bodyGain = 0.8;
+  /** volume of breathing and the heartbeat (a comfort setting) */
+  setBodyVolume(v: number) {
+    this.bodyGain = Math.max(0, Math.min(1, v));
+  }
+  /** one heartbeat ("lub-dub"), `amount` 0..1 */
+  heartbeat(amount: number) {
+    if (!this.ctx || this.muted || this.bodyGain <= 0) return;
+    const t = this.ctx.currentTime + 0.01;
+    const g = 0.5 * amount * this.bodyGain;
+    this.thud(t, 58, 0.14, g);
+    this.thud(t + 0.17, 52, 0.12, g * 0.65);
+  }
+  /** one heavy breath (in and out), `amount` 0..1 */
+  breath(amount: number, female: boolean) {
+    if (!this.ctx || this.muted || this.bodyGain <= 0) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.01;
+    const g = 0.09 * amount * this.bodyGain;
+    for (const [at, dur, fr] of [
+      [0, 0.42, female ? 1500 : 1100],
+      [0.5, 0.55, female ? 1100 : 800],
+    ] as const) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      const f = ctx.createBiquadFilter();
+      f.type = "bandpass";
+      f.frequency.value = fr;
+      f.Q.value = 0.9;
+      const gn = ctx.createGain();
+      gn.gain.setValueAtTime(0.0001, t + at);
+      gn.gain.linearRampToValueAtTime(g, t + at + dur * 0.4);
+      gn.gain.linearRampToValueAtTime(0.0001, t + at + dur);
+      src.connect(f).connect(gn).connect(this.master!);
+      src.start(t + at, Math.random(), dur + 0.05);
     }
   }
 

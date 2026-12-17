@@ -6,11 +6,16 @@ import { IntroWar } from "./IntroWar";
 
 // The duel brings in the 3D engine; load it only when the player opens it.
 const DuelHub = lazy(() => import("../duel/DuelHub").then((m) => ({ default: m.DuelHub })));
+// Modern Warfare: the full 3D battlefield (rifle squads, anti-armour teams, tanks, artillery, two bases, computer commander).
+const WarPractice = lazy(() => import("../war/WarPractice").then((m) => ({ default: m.WarPractice })));
+const LiveWar = lazy(() => import("../war/LiveWar").then((m) => ({ default: m.LiveWar })));
 
 /** The hub a player sees after onboarding: profile, record, and the gate to the colony game. */
 export function Lobby({ account, onEnterEmpire }: { account: Account; onEnterEmpire: () => void }) {
   const user = account.user!;
   const [war, setWar] = useState(false);
+  const [modern, setModern] = useState(false);
+  const [livePlay, setLivePlay] = useState(false);
   const [duel, setDuel] = useState(false);
   const [recording, setRecording] = useState(false);
   const unlocked = user.colonyUnlocked;
@@ -34,6 +39,22 @@ export function Lobby({ account, onEnterEmpire }: { account: Account; onEnterEmp
     );
   }
 
+  if (livePlay) {
+    return (
+      <Suspense fallback={<div className="center-screen title-bg muted">Connecting…</div>}>
+        <LiveWar onExit={() => setLivePlay(false)} />
+      </Suspense>
+    );
+  }
+
+  if (modern) {
+    return (
+      <Suspense fallback={<div className="center-screen title-bg muted">Deploying to the battlefield…</div>}>
+        <WarPractice level="medium" onExit={() => setModern(false)} />
+      </Suspense>
+    );
+  }
+
   if (war) {
     return <IntroWar playerName={user.displayName || user.username} playerAvatar={user.avatar} onDone={finishWar} onCancel={() => setWar(false)} />;
   }
@@ -51,8 +72,8 @@ export function Lobby({ account, onEnterEmpire }: { account: Account; onEnterEmp
             <b>{user.displayName || user.username}</b>
             <span className="muted small">@{user.username}</span>
           </span>
-          <button className="link" onClick={() => account.logout()}>
-            Sign out
+          <button className="signout" onClick={() => account.logout()} title="Sign out of Empire Wars">
+            <span aria-hidden="true">⏻</span> Sign out
           </button>
         </div>
       </header>
@@ -98,11 +119,23 @@ export function Lobby({ account, onEnterEmpire }: { account: Account; onEnterEmp
               <button className="primary big" onClick={onEnterEmpire}>
                 Enter your empire →
               </button>
-              <button className="ghost wide" disabled={recording} onClick={() => setWar(true)}>
-                {recording ? "…" : "Lead another army battle"}
-              </button>
             </div>
           )}
+
+          <div className="action-card war-card">
+            <div className="action-ribbon gold">Live 1v1</div>
+            <h2>Modern Warfare</h2>
+            <p className="muted">
+              Rifle squads, anti-armour teams, tanks and artillery. Take the capture points and destroy the enemy HQ. PLAY matches you
+              with another real commander.
+            </p>
+            <button className="primary big play-btn" onClick={() => setLivePlay(true)}>
+              ▶ PLAY
+            </button>
+            <button className="ghost wide" onClick={() => setModern(true)}>
+              Practice vs computer
+            </button>
+          </div>
 
           <div className="action-card duel-card">
             <div className="action-ribbon gold">1v1</div>

@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { arsenalFor, BOT_LEVELS, WEAPON, WEAPONS, type BotLevel, type DuelResult, type Fighter, type WeaponId } from "../../game/duel";
+import { Spoils } from "../Spoils";
+import { arsenalFor, BOT_LEVELS, BOT_STYLES, OPPONENTS, WEAPON, WEAPONS, type BotLevel, type BotStyle, type DuelResult, type Fighter, type WeaponId } from "../../game/duel";
 import { badgeOf } from "../../game/duelRank";
 import { DuelLink, LocalDuelSession, type DuelFrame, type DuelRewards, type DuelSession, type MatchInfo } from "../../game/duelSession";
-import { Crest, CREST_FIELD } from "../account/Crest";
+import { Crest, CREST_FIELD, crestColor, crestPath as crestPathOf } from "../account/Crest";
+import { loadAppearance, OPPONENT_LOOKS, saveAppearance, type Appearance } from "../../three/duel/character";
+import { ChampionEditor } from "./ChampionEditor";
 import { Icon } from "../Icon";
 import type { IconId } from "../icons";
 import { BadgeChip, DuelArena, type DuelSide } from "./DuelArena";
@@ -15,11 +18,12 @@ interface Me {
 const MAIN_KEY = "empire-wars:duel-main";
 const PRACTICE_KEY = "empire-wars:duel-practice";
 
-const LEVELS: Record<BotLevel, { title: string; rival: string; crest: string; main: WeaponId; level: number; blurb: string }> = {
-  easy: { title: "Easy", rival: "Squire Edrin", crest: "stag", main: "sword", level: 1, blurb: "Slow to react, rarely blocks, leaves plenty of openings. Learn the controls." },
-  medium: { title: "Medium", rival: "Ser Aldric of Thornwatch", crest: "wolf", main: "axe", level: 5, blurb: "Blocks and dodges now and then, chains two blows, punishes some mistakes." },
-  hard: { title: "Hard", rival: "Dame Isolde the Iron", crest: "eagle", main: "longsword", level: 12, blurb: "Quick guard, parries, three-hit combos, manages stamina and punishes whiffs." },
-  perfect: { title: "Perfect", rival: "The Grey Champion", crest: "bear", main: "hammer", level: 30, blurb: "Near-flawless timing, parries and counters, learns your habits. Same rules as you." },
+/** the difficulty decides how well the chosen opponent executes their style; every level plays by the same rules */
+const LEVELS: Record<BotLevel, { title: string; level: number; blurb: string }> = {
+  easy: { title: "Easy", level: 3, blurb: "Slow reactions, few combinations, plenty of openings." },
+  medium: { title: "Medium", level: 10, blurb: "Basic combinations, blocks and dodges, the odd counter." },
+  hard: { title: "Hard", level: 20, blurb: "Good timing, parries, full combos, manages stamina and spacing." },
+  perfect: { title: "Perfect", level: 30, blurb: "Reads your habits and changes tactics. No cheating: same health, stamina and timing as you." },
 };
 
 /** Load the arena code ahead of time while the player is still choosing (it's the biggest part of the duel). */
@@ -34,14 +38,25 @@ interface TrainingStats {
   parries: number;
   dodges: number;
   evades: number;
+  combos: number;
   seconds: number;
 }
+
+interface PracticePick {
+  level: BotLevel;
+  /** one opponent, or up to four fighting together */
+  styles: BotStyle[];
+}
+/** this visit's practice record against each opponent (or group) and level */
+type Record_ = Record<string, { w: number; l: number }>;
+const recKey = (p: PracticePick) => `${p.styles.join("+")}:${p.level}`;
+const groupTitle = (p: PracticePick) => (p.styles.length === 1 ? OPPONENTS[p.styles[0]].title : `${p.styles.length} opponents`);
 
 type Stage =
   | { kind: "setup" }
   | { kind: "queue" }
-  | { kind: "fight"; session: DuelSession; sides: [DuelSide, DuelSide]; ranked: boolean; match?: MatchInfo; bot?: BotLevel; label: string }
-  | { kind: "result"; result: DuelResult; you: 0 | 1; sides: [DuelSide, DuelSide]; ranked: boolean; rewards: DuelRewards | null; bot?: BotLevel; stats?: TrainingStats };
+  | { kind: "fight"; session: DuelSession; sides: DuelSide[]; ranked: boolean; match?: MatchInfo; bot?: PracticePick; label: string }
+  | { kind: "result"; result: DuelResult; you: 0 | 1; sides: DuelSide[]; ranked: boolean; rewards: DuelRewards | null; bot?: PracticePick; stats?: TrainingStats };
 
 /** Champion Duel: one warrior against one warrior, for battle points, gems and XP. */
 export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
@@ -50,15 +65,19 @@ export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
     const v = localStorage.getItem(MAIN_KEY) as WeaponId | null;
     return v && WEAPONS.includes(v) ? v : "sword";
   });
-  const [practiceOpts, setPracticeOpts] = useState<{ level: BotLevel; untimed: boolean }>(() => {
+  const [practiceOpts, setPracticeOpts] = useState<PracticePick>(() => {
     try {
       const v = JSON.parse(localStorage.getItem(PRACTICE_KEY) ?? "");
-      if (BOT_LEVELS.includes(v.level)) return { level: v.level, untimed: !!v.untimed };
+      const styles = (Array.isArray(v.styles) ? v.styles : [v.style]).filter((x: BotStyle, i: number, a: BotStyle[]) => BOT_STYLES.includes(x) && a.indexOf(x) === i).slice(0, 4);
+      return { level: BOT_LEVELS.includes(v.level) ? v.level : "medium", styles: styles.length ? styles : ["swordsman"] };
     } catch {
-      /* default */
+      return { level: "medium", styles: ["swordsman"] };
     }
-    return { level: "medium", untimed: false };
   });
+  const [look, setLook] = useState<Appearance>(loadAppearance);
+  const [editing, setEditing] = useState(false);
+  const myLook = { cloth: crestColor(me.avatar), steel: "bright" as const, build: 1, who: look };
+  const [record, setRecord] = useState<Record_>({});
   const link = useRef<DuelLink | null>(null);
   const [, force] = useState(0);
   const linkState = link.current?.status;
@@ -81,7 +100,7 @@ export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
     const l = link.current;
     if (!l || stage.kind !== "queue" || l.status.kind !== "match" || !l.session) return;
     const match = l.status.match;
-    const sides = match.players.map((p) => ({ name: p.name, crest: p.avatar, level: p.level, points: p.points, arsenal: p.arsenal })) as [DuelSide, DuelSide];
+    const sides: DuelSide[] = match.players.map((p, i) => ({ name: p.name, crest: p.avatar, level: p.level, points: p.points, arsenal: p.arsenal, look: i === match.you ? myLook : undefined }));
     setStage({ kind: "fight", session: l.session, sides, ranked: true, match, label: "Ranked" });
   });
 
@@ -91,23 +110,44 @@ export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
     if (stage.kind === "result" && stage.ranked && !stage.rewards && l?.ended) setStage({ ...stage, rewards: l.ended.rewards });
   });
 
-  const practice = (level: BotLevel, untimed: boolean) => {
-    const bot = LEVELS[level];
+  /** a training session: no clock, it ends when one of you falls (or you leave) */
+  const practice = (pick: PracticePick) => {
     const mine = arsenalFor(main);
-    const theirs = arsenalFor(bot.main);
-    const session = new LocalDuelSession({ name: me.name, arsenal: mine }, { name: bot.rival, arsenal: theirs }, level, { untimed, seed: Date.now() % 100000 });
+    const opps = pick.styles.map((st) => ({ st, o: OPPONENTS[st], arsenal: arsenalFor(OPPONENTS[st].weapon) }));
+    const session = new LocalDuelSession(
+      { name: me.name, arsenal: mine },
+      opps.map(({ o, arsenal }) => ({ name: o.name, arsenal })),
+      pick.level,
+      { untimed: true, styles: pick.styles, seed: Date.now() % 100000 },
+    );
     setStage({
       kind: "fight",
       session,
       ranked: false,
-      bot: level,
-      label: `Practice · ${bot.title}`,
+      bot: pick,
+      label: `Training · ${opps.length > 1 ? `${opps.length} rivals · ` : ""}${LEVELS[pick.level].title}`,
       sides: [
-        { name: me.name, crest: me.avatar, level: link.current?.profile?.level ?? 1, arsenal: mine },
-        { name: bot.rival, crest: bot.crest, level: bot.level, arsenal: theirs },
+        { name: me.name, crest: me.avatar, level: link.current?.profile?.level ?? 1, arsenal: mine, look: myLook },
+        ...opps.map(({ st, o, arsenal }) => ({
+          name: o.name, crest: o.crest, level: LEVELS[pick.level].level, arsenal, title: o.title,
+          look: { cloth: o.cloth, steel: o.steel, build: o.build, who: OPPONENT_LOOKS[st] },
+        })),
       ],
     });
   };
+  /** tap a card to put that opponent in (or take them out of) the group; with four in, a new pick replaces the earliest */
+  const toggleOpp = (st: BotStyle) =>
+    setPracticeOpts((p) => {
+      if (p.styles.includes(st)) return p.styles.length > 1 ? { ...p, styles: p.styles.filter((x) => x !== st) } : p;
+      return { ...p, styles: [...p.styles, st].slice(-4) };
+    });
+  /** how many fight at once: adds the next opponents in the roster, or drops the last ones picked */
+  const setOppCount = (n: number) =>
+    setPracticeOpts((p) => {
+      const styles = p.styles.slice(0, n);
+      for (const st of BOT_STYLES) if (styles.length < n && !styles.includes(st)) styles.push(st);
+      return { ...p, styles };
+    });
 
   const ranked = () => {
     link.current?.queue(main);
@@ -122,8 +162,14 @@ export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
       const m: Fighter = stage.session.duel.fighters[you];
       stats = {
         dealt: Math.round(m.dealt), taken: Math.round(m.taken), swings: m.swings, landed: m.landed, blocked: m.blocked, parries: m.parries,
-        dodges: m.dodges, evades: m.evades, seconds: Math.round(stage.session.duel.clock / 30),
+        dodges: m.dodges, evades: m.evades, combos: m.combos, seconds: Math.round(stage.session.duel.clock / 30),
       };
+      const pick = stage.bot;
+      const r = f.result;
+      if (pick && r && r.winner !== -1) {
+        const k = recKey(pick);
+        setRecord((rec) => ({ ...rec, [k]: { w: (rec[k]?.w ?? 0) + (r.winner === you ? 1 : 0), l: (rec[k]?.l ?? 0) + (r.winner === you ? 0 : 1) } }));
+      }
     }
     setStage({ kind: "result", result: f.result!, you, sides: stage.sides, ranked: stage.ranked, rewards: stage.ranked ? (link.current?.ended?.rewards ?? null) : null, bot: stage.bot, stats });
   };
@@ -142,7 +188,7 @@ export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
     const { result, you } = stage;
     const outcome = result.winner === -1 ? "draw" : result.winner === you ? "win" : "loss";
     const title = outcome === "win" ? "Victory" : outcome === "loss" ? "Defeat" : "Draw";
-    const why = result.reason === "ko" ? (outcome === "win" ? "Your rival is down." : "You were knocked down.") : result.reason === "time" ? "Time ran out: decided on remaining health." : outcome === "win" ? "Your rival left the arena." : "You left the duel.";
+    const why = result.reason === "ko" ? (outcome === "win" ? "Your rival is down." : "You were knocked down.") : result.reason === "time" ? "Five minutes up: decided on remaining health (within 1% is a draw)." : outcome === "win" ? "Your rival left the arena." : "You left the duel.";
     const s = stage.stats;
     return (
       <div className="lobby title-bg duel-hub">
@@ -152,8 +198,9 @@ export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
             <span className="vs">VS</span>
             <Crest id={stage.sides[1 - you].crest} size={84} />
           </div>
+          {!stage.ranked && <div className="result-kicker">Practice complete</div>}
           <h1 className="screen-title">{title}</h1>
-          <p className="muted">{why}</p>
+          {stage.ranked && <p className="muted">{why}</p>}
           {stage.ranked ? (
             stage.rewards ? (
               <div className="reward-row">
@@ -165,11 +212,13 @@ export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
               <p className="muted small">The server is recording the result…</p>
             )
           ) : (
-            <p className="muted small">
-              Practice · {LEVELS[stage.bot ?? "medium"].title}: no points or gems (ranked duels against players earn those).
+            <p className="result-sub">
+              {stage.sides.length > 2 ? `${stage.sides.length - 1} opponents` : `${stage.sides[1].name} · ${stage.sides[1].title?.replace(/^The /, "") ?? ""}`} · {LEVELS[stage.bot?.level ?? "medium"].title}
+              {stage.bot && record[recKey(stage.bot)] && <span className="result-score">{record[recKey(stage.bot)].w}–{record[recKey(stage.bot)].l}</span>}
             </p>
           )}
           {stage.rewards?.note && <p className="muted small">{stage.rewards.note}</p>}
+          {stage.ranked && <Spoils stake={stage.rewards?.stakes} settled={link.current?.settled} />}
           {profile && stage.ranked && (
             <div className="duel-rank-line">
               <BadgeChip points={profile.points} big />
@@ -177,25 +226,37 @@ export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
             </div>
           )}
           {s && (
-            <div className="training-stats">
-              <Stat label="Damage dealt" value={s.dealt} />
-              <Stat label="Damage taken" value={s.taken} />
-              <Stat label="Blows landed" value={`${s.landed} / ${s.swings}`} />
-              <Stat label="Accuracy" value={s.swings ? `${Math.round((s.landed / s.swings) * 100)}%` : "–"} />
-              <Stat label="Blocks" value={s.blocked} />
-              <Stat label="Parries" value={s.parries} />
-              <Stat label="Dodges (evaded)" value={`${s.dodges} (${s.evades})`} />
-              <Stat label="Duration" value={`${Math.floor(s.seconds / 60)}:${String(s.seconds % 60).padStart(2, "0")}`} />
-            </div>
+            <>
+              <div className="result-main">
+                <Stat label="Damage dealt" value={s.dealt} />
+                <Stat label="Damage received" value={s.taken} />
+                <Stat label="Accuracy" value={s.swings ? `${Math.round((s.landed / s.swings) * 100)}%` : "–"} />
+                <Stat label="Attacks landed" value={`${s.landed} / ${s.swings}`} />
+              </div>
+              <div className="result-minor">
+                <span>Blocks <b>{s.blocked}</b></span>
+                <span>Parries <b>{s.parries}</b></span>
+                <span>Dodges <b>{s.dodges}</b></span>
+                <span>Combos <b>{s.combos}</b></span>
+                <span>Duration <b>{Math.floor(s.seconds / 60)}:{String(s.seconds % 60).padStart(2, "0")}</b></span>
+              </div>
+            </>
           )}
           <div className="duel-result-actions">
             {stage.ranked ? (
               <button className="primary big" onClick={ranked}>Find another rival</button>
             ) : (
-              <button className="primary big" onClick={() => practice(stage.bot ?? practiceOpts.level, practiceOpts.untimed)}>Rematch</button>
+              <button className="primary big" onClick={() => practice(stage.bot ?? practiceOpts)}>Rematch</button>
             )}
-            <button className="ghost wide" onClick={() => setStage({ kind: "setup" })}>{stage.ranked ? "Change weapon" : "Change difficulty or weapon"}</button>
-            <button className="link" onClick={onExit}>Back to the lobby</button>
+            {stage.ranked ? (
+              <button className="ghost wide" onClick={() => setStage({ kind: "setup" })}>Change weapon</button>
+            ) : (
+              <div className="result-row">
+                <button className="ghost" onClick={() => setStage({ kind: "setup" })}>Change opponent</button>
+                <button className="ghost" onClick={() => setStage({ kind: "setup" })}>Change difficulty</button>
+              </div>
+            )}
+            <button className="link" onClick={onExit}>Return to lobby</button>
           </div>
         </div>
       </div>
@@ -217,7 +278,10 @@ export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
 
       <main className="duel-main">
         <section className="card duel-profile">
-          <Crest id={me.avatar} size={96} />
+          <div className="champ-badge">
+            <Crest id={me.avatar} size={96} />
+            <button className="ghost small" onClick={() => setEditing(true)}>Customise champion</button>
+          </div>
           <div>
             <h2 className="screen-title sm">{me.name}</h2>
             <div className="house-name">{CREST_FIELD[me.avatar ?? ""]?.name ?? "Champion"}</div>
@@ -276,7 +340,7 @@ export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
             <div className="action-ribbon gold">Ranked 1v1</div>
             <h2>Fight another player</h2>
             <p className="muted">
-              You're matched with a rival of your own badge first; the search widens only if nobody is near your level. The server referees every blow.
+              You're matched with a rival of your own badge first; the search widens only if nobody is near your level. The server referees every attack.
             </p>
             <div className="reward-row small">
               <Reward icon="trophy" value="+30" label="pts / win" />
@@ -292,37 +356,78 @@ export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
             )}
             {linkState?.kind === "error" && (linkState.code === "verify" || linkState.code === "cooldown") && <p className="error small">{linkState.message}</p>}
           </div>
-          <div className="action-card">
-            <h2>Practice</h2>
-            <p className="muted">Train against a computer champion. It follows the same rules as you; harder levels just decide better.</p>
-            <div className="difficulty" role="radiogroup" aria-label="Difficulty">
-              {BOT_LEVELS.map((lv) => {
-                const b = LEVELS[lv];
+          <div className="action-card practice-card">
+            <h2>Training</h2>
+            <div className="opp-count">
+              <span className="muted small">Opponents</span>
+              <div className="seg" role="radiogroup" aria-label="Number of opponents">
+                {[1, 2, 3, 4].map((n) => (
+                  <button key={n} role="radio" aria-checked={practiceOpts.styles.length === n} className={practiceOpts.styles.length === n ? "on" : ""} onClick={() => setOppCount(n)}>
+                    {n}
+                  </button>
+                ))}
+              </div>
+              <span className="muted small">{practiceOpts.styles.length > 1 ? "Tap cards to choose who. Tab switches target." : "Tap a card to choose."}</span>
+            </div>
+            <div className="opponents" aria-label="Opponents">
+              {BOT_STYLES.map((st) => {
+                const o = OPPONENTS[st];
+                const idx = practiceOpts.styles.indexOf(st);
+                const on = idx >= 0;
+                const rec = record[recKey({ styles: [st], level: practiceOpts.level })];
                 return (
-                  <button key={lv} role="radio" aria-checked={practiceOpts.level === lv} className={`diff-row ${lv} ${practiceOpts.level === lv ? "on" : ""}`} onClick={() => setPracticeOpts((o) => ({ ...o, level: lv }))}>
-                    <Crest id={b.crest} size={38} />
-                    <span>
-                      <b>{b.title}</b> <span className="muted small">· {b.rival}</span>
-                      <span className="muted small">{b.blurb}</span>
-                    </span>
-                    <span className="pips" aria-hidden>
-                      {BOT_LEVELS.map((x, i) => (
-                        <i key={x} className={i <= BOT_LEVELS.indexOf(lv) ? "on" : ""} />
-                      ))}
+                  <div key={st} className="opp-wrap">
+                  <button role="checkbox" aria-checked={on} className={`opp-card ${on ? "on" : ""}`} style={{ ["--opp" as string]: o.cloth }} onClick={() => (practiceOpts.styles.length === 1 ? setPracticeOpts((p) => ({ ...p, styles: [st] })) : toggleOpp(st))}>
+                    {on && practiceOpts.styles.length > 1 && <span className="opp-num">{idx + 1}</span>}
+                    <Crest id={o.crest} size={44} />
+                    <span className="opp-text">
+                      <b>{o.title}</b>
+                      <span className="muted small">{o.name}</span>
+                      <span className="opp-tags">
+                        <span className="tag">{o.style}</span>
+                        <span className="tag"><Icon id={o.weapon as IconId} size={12} /> {WEAPON[o.weapon].name}</span>
+                        {rec && <span className="tag rec">{rec.w}–{rec.l}</span>}
+                      </span>
+                      <span className="muted small opp-blurb">{o.blurb}</span>
                     </span>
                   </button>
+                  </div>
                 );
               })}
             </div>
-            <div className="seg practice-len">
-              <button className={!practiceOpts.untimed ? "on" : ""} onClick={() => setPracticeOpts((o) => ({ ...o, untimed: false }))}>3-minute match</button>
-              <button className={practiceOpts.untimed ? "on" : ""} onClick={() => setPracticeOpts((o) => ({ ...o, untimed: true }))}>Unlimited</button>
+            <div className="seg diff-seg" role="radiogroup" aria-label="Difficulty">
+              {BOT_LEVELS.map((lv, i) => (
+                <button key={lv} role="radio" aria-checked={practiceOpts.level === lv} className={`${lv} ${practiceOpts.level === lv ? "on" : ""}`} onClick={() => setPracticeOpts((p) => ({ ...p, level: lv }))}>
+                  <span className="pips" aria-hidden>
+                    {BOT_LEVELS.map((x, j) => (
+                      <i key={x} className={j <= i ? "on" : ""} />
+                    ))}
+                  </span>
+                  {LEVELS[lv].title}
+                </button>
+              ))}
             </div>
-            <button className="primary wide" disabled={stage.kind === "queue"} onClick={() => practice(practiceOpts.level, practiceOpts.untimed)}>
-              Start practice · {LEVELS[practiceOpts.level].title}
+            <p className="muted small diff-blurb">{LEVELS[practiceOpts.level].blurb}</p>
+            <p className="muted small">Training earns no points or gems.</p>
+            <button className="primary wide" disabled={stage.kind === "queue"} onClick={() => practice(practiceOpts)}>
+              Start training · {groupTitle(practiceOpts)} · {LEVELS[practiceOpts.level].title}
             </button>
           </div>
         </section>
+        {editing && (
+          <ChampionEditor
+            value={look}
+            cloth={myLook.cloth}
+            crest={crestPathOf(me.avatar)}
+            weapon={main}
+            onClose={() => setEditing(false)}
+            onSave={(a) => {
+              saveAppearance(a);
+              setLook(a);
+              setEditing(false);
+            }}
+          />
+        )}
         <p className="muted small lobby-foot credits">
           Rewards: win +30 battle points, +15 gems, +60 XP · loss −12 points, +25 XP · gems for up to 10 wins a day · repeat matches against the same rival
           pay XP only after 3 a day · leaving 3 matches in a day pauses ranked for 2 minutes.

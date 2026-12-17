@@ -27,6 +27,7 @@ import {
 } from "../../web/src/game/duel.ts";
 import { badgeOf, matchRating, rated, searchWindow } from "../../web/src/game/duelRank.ts";
 import type { GemMinter } from "./minter.ts";
+import { decideStakes, type MatchRewardRules, type MatchSettler } from "./matchRewards.ts";
 import type { DuelOutcome, DuelRewardRecord, Store, User } from "./store.ts";
 
 /** Reward rules. Kept in one place so the economy can be tuned. */
@@ -54,6 +55,8 @@ const MAX_INPUT_QUEUE = 6;
 export interface DuelServiceOptions {
   store: Store;
   minter?: GemMinter;
+  /** 1v1 resource/gem stakes, settled on-chain through MatchRewards (off when not given) */
+  stakes?: { rules: MatchRewardRules; settler?: MatchSettler };
   /** milliseconds per simulation tick (tests run faster) */
   tickMs?: number;
   /** how long to wait for both players' arenas to load before starting anyway */
@@ -130,8 +133,19 @@ export class DuelService {
     this.log = opts.log ?? ((m) => console.log(`[duel] ${m}`));
   }
 
-  attach(server: HttpServer, path = "/ws/duel") {
-    this.wss = new WebSocketServer({ server, path, maxPayload: 4096 });
+  attach(server: HttpServer, path = "/ws/duel", allowOrigin?: (origin: string | undefined) => boolean) {
+    // noServer + our own upgrade filter, so other WebSocket endpoints (the live war, /ws/war) can share this HTTP server
+    const wss = new WebSocketServer({ noServer: true, path, maxPayload: 4096 });
+    this.wss = wss;
+    server.on("upgrade", (req, socket, head) => {
+      if (!wss.shouldHandle(req)) return;
+      // Only our own web app may open the socket (browsers always send Origin on WebSocket upgrades).
+      if (allowOrigin && !allowOrigin(req.headers.origin)) {
+        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+        return void socket.destroy();
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+    });
     this.wss.on("connection", (ws) => this.onConnection(ws));
     // latency for matchmaking
     this.pingTimer = setInterval(() => {
@@ -186,6 +200,12 @@ export class DuelService {
     });
     ws.on("close", () => this.onClose(c));
     ws.on("error", () => undefined);
+  }
+
+  /** Tells a player (if connected here) that a match of theirs was settled on-chain. */
+  notifyUser(userId: string, msg: unknown) {
+    const c = this.clients.get(userId);
+    if (c) this.send(c, msg);
   }
 
   private send(c: Client, msg: unknown) {
@@ -499,6 +519,17 @@ export class DuelService {
     );
     if (!recorded) return;
     this.log(`match ${m.id.slice(0, 8)} over: ${result.reason}, winner ${result.winner === -1 ? "none" : m.users[result.winner].username}`);
+    const stakes = this.opts.stakes
+      ? decideStakes(store, this.opts.stakes.rules, {
+          mode: "duel",
+          matchId: m.id,
+          users: [m.users[0], m.users[1]],
+          winner: result.winner === -1 ? -1 : (result.winner as 0 | 1),
+          walkover: result.reason === "forfeit",
+          fought,
+          complete: true,
+        }, t)
+      : undefined;
     m.seats.forEach((c, seat) => {
       const r = rewards[seat];
       this.send(c, {
@@ -506,9 +537,11 @@ export class DuelService {
         result,
         rewards: { outcome: r.outcome, points: r.points, xp: r.xp, gems: r.gems, note: r.note },
         profile: store.duelProfile(r.userId, t),
+        ...(stakes ? { stakes: stakes[seat] } : {}),
       });
     });
     void this.settleGems();
+    void this.opts.stakes?.settler?.run();
   }
 
   /** Mint every pending gem reward. Safe to run any number of times: each mint has a unique order id. */

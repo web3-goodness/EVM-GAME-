@@ -6,9 +6,12 @@
 // press, while the server stays the judge of every hit (its state replaces the prediction each time it arrives).
 
 import { SERVER, getToken } from "../account/api";
+import type { StakeNotice, StakeSettled } from "./stakes";
 import {
+  BotSquad,
   Duel,
   DuelBot,
+  type BotStyle,
   DUEL_HZ,
   MATCH_TICKS,
   NO_INPUT,
@@ -27,7 +30,8 @@ import {
 } from "./duel";
 
 export interface DuelFrame {
-  views: [FighterView, FighterView];
+  /** every fighter: in a duel two, in a practice group fight you and up to four opponents */
+  views: FighterView[];
   phase: DuelPhase;
   /** ticks since the match was created (countdown included) */
   tick: number;
@@ -40,7 +44,7 @@ export type HeldInput = Omit<DuelInput, "acts" | "pick">;
 
 export interface DuelSession {
   readonly you: 0 | 1;
-  readonly setups: [FighterSetup, FighterSetup];
+  readonly setups: FighterSetup[];
   /** current stick, guard and held buttons; presses are queued with press() */
   setInput(i: HeldInput): void;
   press(a: DuelAct, pick?: number): void;
@@ -91,36 +95,47 @@ class InputQueue {
 // ------------------------------------------------------------ practice
 
 export interface PracticeOptions {
-  /** no clock: fight until someone falls */
+  /** no clock: fight until someone falls (practice is always a training session with no countdown) */
   untimed?: boolean;
   seed?: number;
+  /** which opponent: the bot's fighting style (with several rivals, one per rival) */
+  style?: BotStyle;
+  styles?: BotStyle[];
+  /** a knockdown knocks the weapon from your hand too (default on in practice) */
+  disarm?: boolean;
 }
 
 export class LocalDuelSession implements DuelSession {
   readonly you = 0 as const;
   readonly duel: Duel;
-  readonly setups: [FighterSetup, FighterSetup];
-  private bot: DuelBot;
+  readonly setups: FighterSetup[];
+  private bots: DuelBot[];
+  private squad: BotSquad | null;
   private q = new InputQueue();
   private acc = 0;
-  private prev: [FighterView, FighterView];
+  private prev: FighterView[];
   private pending: DuelEvent[] = [];
   private started = false;
-  /** development: freeze the simulation (poses can then be set by hand) */
+  /** practice pause: the whole match (both fighters, attacks, the clock) freezes; presses made meanwhile are dropped */
   paused = false;
 
-  constructor(you: FighterSetup, rival: FighterSetup, readonly level: BotLevel, opts: PracticeOptions = {}) {
-    this.setups = [you, rival];
-    this.duel = new Duel([you, rival], { untimed: opts.untimed });
-    this.bot = new DuelBot(1, level, opts.seed ?? 7);
-    this.prev = [viewOf(this.duel.fighters[0]), viewOf(this.duel.fighters[1])];
+  /** `rivals`: one opponent, or up to four fighting together */
+  constructor(you: FighterSetup, rivals: FighterSetup | FighterSetup[], readonly level: BotLevel, opts: PracticeOptions = {}) {
+    const list = (Array.isArray(rivals) ? rivals : [rivals]).slice(0, 4).map((r) => ({ ...r, team: 1 }));
+    this.setups = [{ ...you, team: 0 }, ...list];
+    this.duel = new Duel(this.setups, { untimed: opts.untimed ?? true, disarm: opts.disarm ?? true });
+    const styles = opts.styles ?? [opts.style ?? "swordsman"];
+    this.bots = list.map((_, k) => new DuelBot(k + 1, level, (opts.seed ?? 7) + k * 101, styles[k] ?? styles[0] ?? "swordsman"));
+    const tokens = level === "hard" || level === "perfect" ? 2 : 1;
+    this.squad = list.length > 1 ? new BotSquad(list.map((_, k) => k + 1), tokens) : null;
+    this.prev = this.duel.fighters.map(viewOf);
   }
 
   setInput(i: HeldInput) {
     this.q.set(i);
   }
   press(a: DuelAct, pick?: number) {
-    if (this.started) this.q.press(a, pick);
+    if (this.started && !this.paused) this.q.press(a, pick);
   }
   start() {
     this.started = true;
@@ -134,17 +149,18 @@ export class LocalDuelSession implements DuelSession {
     this.acc = this.paused || !this.started ? 0 : this.acc + Math.min(dtMs, 250);
     while (this.acc >= tickMs) {
       this.acc -= tickMs;
-      this.prev = [viewOf(this.duel.fighters[0]), viewOf(this.duel.fighters[1])];
-      this.duel.step([this.q.take(), this.bot.input(this.duel)]);
+      this.prev = this.duel.fighters.map(viewOf);
+      const plans = this.squad?.plans(this.duel);
+      this.duel.step([this.q.take(), ...this.bots.map((b, k) => b.input(this.duel, plans?.get(k + 1)))]);
       this.pending.push(...this.duel.events);
     }
     const sub = this.acc / tickMs;
-    const cur = [viewOf(this.duel.fighters[0]), viewOf(this.duel.fighters[1])];
-    if (this.paused || !this.started) this.prev = [cur[0], cur[1]];
+    const cur = this.duel.fighters.map(viewOf);
+    if (this.paused || !this.started) this.prev = cur;
     const events = this.pending;
     this.pending = [];
     return {
-      views: [blend(this.prev[0], cur[0], sub), blend(this.prev[1], cur[1], sub)],
+      views: cur.map((c, i) => blend(this.prev[i] ?? c, c, sub)),
       phase: this.duel.phase,
       tick: this.duel.tick,
       timeLeft: this.duel.timeLeft,
@@ -184,6 +200,8 @@ export interface DuelRewards {
   xp: number;
   gems: number;
   note: string | null;
+  /** resources and gems won or lost (server-decided, settled on-chain) */
+  stakes?: StakeNotice;
 }
 
 export interface MatchInfo {
@@ -209,6 +227,8 @@ export class DuelLink {
   /** set while a match is live */
   session: NetDuelSession | null = null;
   ended: { result: DuelResult; rewards: DuelRewards } | null = null;
+  /** the chain has settled the last match's stakes: what actually moved */
+  settled: StakeSettled | null = null;
   rttMs = 0;
   private pingTimer = 0;
 
@@ -275,8 +295,13 @@ export class DuelLink {
         this.session?.push(m as unknown as DuelSnapshot);
         break;
       case "end":
-        this.ended = { result: m.result as DuelResult, rewards: m.rewards as DuelRewards };
+        this.ended = { result: m.result as DuelResult, rewards: { ...(m.rewards as DuelRewards), stakes: m.stakes as StakeNotice | undefined } };
+        this.settled = null;
         this.profile = m.profile as DuelProfile;
+        this.onChange();
+        break;
+      case "settled":
+        this.settled = m as unknown as StakeSettled;
         this.onChange();
         break;
       case "gems":
@@ -452,7 +477,7 @@ export class NetDuelSession implements DuelSession {
       views[this.you] = mine;
     }
     return {
-      views: views as [FighterView, FighterView],
+      views,
       phase: b.phase,
       tick: b.tick,
       timeLeft: Math.max(0, MATCH_TICKS - b.clock) / DUEL_HZ,

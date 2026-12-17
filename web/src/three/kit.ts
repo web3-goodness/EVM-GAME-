@@ -155,6 +155,37 @@ export function rockGeo(seed: number, detail = 3): THREE.BufferGeometry {
   return g;
 }
 
+/**
+ * A faceted crag of the given size (metres): sharp broken faces rather than a smooth pebble, with the texture mapped
+ * in real metres so it isn't stretched across a big rock.
+ */
+export function cragGeo(seed: number, sx: number, sy: number, sz: number): THREE.BufferGeometry {
+  const ico = new THREE.IcosahedronGeometry(1, 2);
+  ico.deleteAttribute("normal");
+  ico.deleteAttribute("uv");
+  const g = mergeVertices(ico);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const n = noise3(v.x * 1.3 + seed, v.y * 1.3, v.z * 1.3) * 0.45 + noise3(v.x * 3.1 + seed, v.y * 3.1, v.z * 3.1) * 0.18;
+    v.multiplyScalar(1 + n);
+    // flat-ish bottom so it sits in the ground; strata: squash bands a little
+    if (v.y < -0.2) v.y = -0.2 + (v.y + 0.2) * 0.3;
+    p.setXYZ(i, v.x * sx, v.y * sy, v.z * sz);
+  }
+  const flat = g.toNonIndexed();
+  const q = flat.attributes.position as THREE.BufferAttribute;
+  const uv = new Float32Array(q.count * 2);
+  for (let i = 0; i < q.count; i++) {
+    uv[i * 2] = (q.getX(i) + q.getZ(i) * 0.6) / 2.2;
+    uv[i * 2 + 1] = q.getY(i) / 2.2;
+  }
+  flat.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  flat.computeVertexNormals();
+  return flat;
+}
+
 // ------------------------------------------------------------------ merging
 
 export interface Place {

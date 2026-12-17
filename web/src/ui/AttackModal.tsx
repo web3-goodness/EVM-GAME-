@@ -15,6 +15,8 @@ interface Props {
   busy: boolean;
   onLaunch: (target: TargetInfo, sent: number[]) => void;
   onClose: () => void;
+  /** opens the Modern Warfare battlefield (practice against the computer commander) */
+  onModernWar?: () => void;
 }
 
 const SCOUT_RUNS = 24;
@@ -26,7 +28,7 @@ function blockReason(t: TargetInfo, myTrophies: number, now: number): string | n
   return null;
 }
 
-export function AttackModal({ client, cfg, myId, live, myTrophies, busy, onLaunch, onClose }: Props) {
+export function AttackModal({ client, cfg, myId, live, myTrophies, busy, onLaunch, onClose, onModernWar }: Props) {
   const [targets, setTargets] = useState<TargetInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [target, setTarget] = useState<TargetInfo | null>(null);
@@ -76,6 +78,22 @@ export function AttackModal({ client, cfg, myId, live, myTrophies, busy, onLaunc
   if (!target) {
     return (
       <Modal title="⚔ Choose a target" onClose={onClose} wide>
+        {onModernWar && (
+          <div className="attack-modern">
+            <div>
+              <b>Modern Warfare practice battle</b>
+              <p className="muted small">
+                Command rifle squads, anti-armour teams, tanks and artillery against a computer commander on a full 3D battlefield.
+                Practice: it does not use your colony's soldiers or resources.
+              </p>
+            </div>
+            <button className="primary" onClick={onModernWar}>
+              Practice battle →
+            </button>
+          </div>
+        )}
+        <h3 className="attack-raid-title">Raid a rival colony (on-chain, uses your army)</h3>
+        {live.army.every((n) => n === 0) && <p className="muted small">You have no soldiers yet: build a Barracks and train some to raid. You can still scout targets.</p>}
         {error && <p className="error">{error}</p>}
         {!targets && !error && <p className="muted">Searching for colonies…</p>}
         {targets && targets.length === 0 && <p className="muted">No other colonies yet. Invite a friend to found one!</p>}

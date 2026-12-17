@@ -63,10 +63,21 @@ Open it from the lobby ("Enter the arena").
   points (`src/game/duelRank.ts`), plus a hidden Elo rating. The queue pairs the same division first, then widens
   (about ±1 division after 8 s, ±3 after 20 s, ±6 after 40 s, anyone after 60 s); latency also counts.
   Repeat pairings and early walkovers don't change ratings.
-- **Practice:** Easy, Medium, Hard or Perfect computer champions; 3-minute or unlimited; rematch or change level from
-  the result screen, which shows training stats (damage, accuracy, blocks, parries, dodges). The bot obeys the same
-  rules and sees only what a player sees; harder levels react faster, parry more, manage stamina and (Perfect)
-  learn your combo length and heavy-attack habit. Runs in the browser; no rewards.
+- **Movement:** free, anywhere in a 15 m-radius arena (walls stop you). The stick is analogue (walk, jog, run) and
+  speed changes through acceleration, not snaps. Movement is relative to the camera. **Lock-on is optional and off
+  by default**: it turns you and the camera toward the rival but never holds you near them; running while locked
+  turns you to run. When the free camera loses the rival, an arrow at the screen edge points to them.
+- **Training (practice):** six opponents, each a real fighting style: the Swordsman (balanced), Berserker
+  (aggressive, axe), Guardian (defensive, walks in behind the shield), Duelist (fast, dodges), Spearman (keeps
+  range, hit and run) and Champion (adapts, switches weapons). Pick one, then Easy / Medium / Hard / Perfect. There is
+  no clock: a session ends when someone falls or you leave. The result screen shows damage, accuracy, blocks,
+  parries, dodges, combos and duration, plus your record against that opponent this visit. Every bot obeys the same
+  rules and sees only what a player sees. Runs in the browser; no rewards.
+- **Fight length and balance:** health 280; unanswered hits in a row do less each (down to 55%), so a string can't
+  delete you before you react; heavies recover slowly (punishable); holding the shield up slows stamina recovery,
+  and a fresh guard can only parry once per 0.8 s (mashing the shield doesn't keep a parry window open). Ranked
+  rounds are **5 minutes**; if nobody falls, more health left wins (within 1% is a draw). In simulation, skilled
+  bot-vs-bot fights last 2-2.5 minutes and every weapon wins 44-52% against the others.
 - **Weapons:** pick **one main weapon** (arming sword, longsword, bearded axe, war spear, war hammer); in the fight
   switch to any other with Switch / E / 1-5 (a draw-and-sheathe animation). Each has its own combo, reach, speed,
   guard and heavy attack. **Every champion carries a shield** on the left arm: hold to block (stamina per blow,
@@ -85,8 +96,10 @@ Open it from the lobby ("Enter the arena").
   fight, resolution adapts to hold 60 fps, Phaser loaded only for colony scenes. Graphics preset Low / Medium / High
   in the settings.
 
-Dev previews: `/?preview=duel&weapon=sword&rival=axe&bot=perfect` (straight into a practice fight; `bot` is easy,
-medium, hard or perfect), `/?preview=duelhub`.
+Dev previews: `/?preview=duel&weapon=sword&bot=perfect&opp=berserker` (straight into a training fight; `bot` is easy,
+medium, hard or perfect; `opp` one of swordsman, berserker, guardian, duelist, spearman, champion), `/?preview=duelhub`.
+To inspect a fight in a production build, set `localStorage["empire-wars:debug"] = "1"`: `window.__duel` then holds the
+view and session.
 
 ## Credits
 

@@ -34,14 +34,23 @@ export function PhaserView({ live, selected, look, onSelect }: Props) {
       banner: false,
     });
     game.events.on("select", (b: Building | null) => onSelectRef.current(b));
-    s.events.once(Phaser.Scenes.Events.CREATE, () => {
-      scene.current = s;
-      s.setLook(lookRef.current);
-      s.setLive(liveRef.current);
-    });
+    // The scene's own event emitter only exists once Phaser has booted it (asynchronously), so don't wait on it: the
+    // scene keeps whatever it is given and draws it in create(). (Subscribing to s.events here threw and blanked the page.)
+    scene.current = s;
+    s.setLook(lookRef.current);
+    s.setLive(liveRef.current);
     return () => {
       scene.current = null;
-      game.destroy(true);
+      // Phaser destroys the game on its next step. Until then its scale manager would see the removed (0x0) host and
+      // resize the renderer to nothing, which throws "Framebuffer status: Incomplete Attachment": detach it first.
+      // If it hasn't booted yet (the view was switched away at once), finish that first, then destroy.
+      const destroy = () => {
+        game.scale.stopListeners();
+        game.scale.removeAllListeners();
+        game.destroy(true);
+      };
+      if (game.isBooted) destroy();
+      else game.events.once(Phaser.Core.Events.READY, destroy);
     };
   }, []);
 

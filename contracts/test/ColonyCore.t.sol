@@ -81,7 +81,7 @@ contract ColonyCoreTest is BaseTest {
         uint256 t0 = block.timestamp;
 
         vm.prank(alice);
-        core.startUpgrade(id, Building.IronMine); // 0 -> 1: cost [150,150,0], 30s
+        core.startUpgrade(id, Building.IronMine); // 0 -> 1: cost [150,150,0], 20s
 
         uint256[3] memory bal = ledger.balancesOf(id);
         assertEq(bal[0], 350);
@@ -89,20 +89,20 @@ contract ColonyCoreTest is BaseTest {
         assertEq(bal[2], 500);
         assertEq(core.levelOf(id, Building.IronMine), 0);
 
-        vm.warp(t0 + 30);
+        vm.warp(t0 + 20);
         assertEq(core.levelOf(id, Building.IronMine), 1); // effective before sync
 
-        // Sync much later: iron must accrue from the finish time (t0+30), not from the sync time.
-        vm.warp(t0 + 30 + 1 hours);
+        // Sync much later: iron must accrue from the finish time (t0+20), not from the sync time.
+        vm.warp(t0 + 20 + 1 hours);
         core.sync(id);
-        assertEq(ledger.balancesOf(id)[2], 620); // 500 + 120/h * 1h
+        assertEq(ledger.balancesOf(id)[2], 660); // 500 + 160/h * 1h
     }
 
     function test_RevertWhen_BuilderBusy() public {
         uint256 id = _found(alice, "Alicetown");
         vm.startPrank(alice);
         core.startUpgrade(id, Building.IronMine);
-        vm.expectRevert(abi.encodeWithSelector(ColonyCore.BuilderBusy.selector, uint64(block.timestamp + 30)));
+        vm.expectRevert(abi.encodeWithSelector(ColonyCore.BuilderBusy.selector, uint64(block.timestamp + 20)));
         core.startUpgrade(id, Building.Barracks);
         vm.stopPrank();
     }
@@ -111,7 +111,7 @@ contract ColonyCoreTest is BaseTest {
         uint256 id = _found(alice, "Alicetown");
         vm.prank(alice);
         core.startUpgrade(id, Building.IronMine);
-        vm.warp(block.timestamp + 30);
+        vm.warp(block.timestamp + 20);
         vm.prank(alice);
         core.startUpgrade(id, Building.Barracks); // implicit sync frees the builder
         assertEq(core.levelOf(id, Building.IronMine), 1);

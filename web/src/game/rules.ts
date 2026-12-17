@@ -61,14 +61,14 @@ const u = (
 /** Same values as GameConfig._setDefaults(). Chain mode reads the live values instead. */
 export const DEFAULT_CONFIG: GameConfig = {
   buildings: [
-    b([500, 500, 200], 60, 10, 1000), // TownHall
+    b([500, 500, 150], 60, 10, 1000), // TownHall
     b([100, 150, 50], 30, 10, 200), // GoldMine
     b([150, 100, 50], 30, 10, 200), // Farm
-    b([150, 150, 0], 30, 10, 120), // IronMine
+    b([150, 150, 0], 20, 10, 160), // IronMine (faster to build, more iron: iron was the bottleneck)
     b([200, 100, 100], 45, 10, 2500), // Storage
     b([300, 200, 100], 60, 10, 20), // Barracks
-    b([400, 100, 300], 90, 10, 50), // Tower
-    b([100, 0, 250], 40, 10, 30), // Wall
+    b([400, 100, 220], 90, 10, 50), // Tower
+    b([100, 0, 180], 40, 10, 30), // Wall
   ],
   units: [
     u([0, 50, 20], 20, 1, 1, 10, 60), // Spearman

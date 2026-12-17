@@ -1,0 +1,14 @@
+**/node_modules
+**/.env
+**/.env.*
+**/*.key
+**/*.db
+**/*.db-shm
+**/*.db-wal
+web/dist
+contracts/cache
+contracts/broadcast
+contracts/lib
+contracts/.venv
+.git
+*.csv

@@ -16,6 +16,7 @@ function masterKey(env: NodeJS.ProcessEnv): Buffer {
     if (!/^[0-9a-fA-F]{64}$/.test(hex)) throw new Error("WALLET_ENCRYPTION_KEY must be 64 hex characters (32 bytes).");
     return Buffer.from(hex, "hex");
   }
+  if (env.NODE_ENV === "production") throw new Error("WALLET_ENCRYPTION_KEY is required in production.");
   console.warn(`[wallet] ${DEV_KEY_WARNING}`);
   return createHash("sha256").update("empire-wars-dev-master-key-do-not-use-in-production").digest();
 }

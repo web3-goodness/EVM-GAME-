@@ -181,6 +181,22 @@ CREATE TABLE IF NOT EXISTS duel_rewards (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (match_id, user_id)
 );
+-- 1v1 match results that move resources and gems on-chain (MatchRewards). One row per match, ever.
+CREATE TABLE IF NOT EXISTS match_settlements (
+  match_id TEXT PRIMARY KEY,
+  mode TEXT NOT NULL,
+  winner_id TEXT NOT NULL REFERENCES users(id),
+  loser_id TEXT NOT NULL REFERENCES users(id),
+  win_gold INTEGER NOT NULL, win_food INTEGER NOT NULL, win_iron INTEGER NOT NULL, win_gems INTEGER NOT NULL,
+  loss_gold INTEGER NOT NULL, loss_food INTEGER NOT NULL, loss_iron INTEGER NOT NULL, loss_gems INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  actual TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  created_at INTEGER NOT NULL,
+  settled_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS match_settlements_status ON match_settlements(status);
 CREATE TABLE IF NOT EXISTS email_tokens (
   code TEXT NOT NULL,
   user_id TEXT NOT NULL REFERENCES users(id),
@@ -231,6 +247,73 @@ export class Store {
 
   close() {
     this.db.close();
+  }
+
+  // -------------------------------------------------------- 1v1 match settlements
+
+  /** Records a settlement. Returns false if this match was already recorded (a match settles once, ever). */
+  createSettlement(st: NewSettlement, now = Date.now()): boolean {
+    const r = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO match_settlements (match_id, mode, winner_id, loser_id, win_gold, win_food, win_iron, win_gems,
+           loss_gold, loss_food, loss_iron, loss_gems, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      )
+      .run(st.matchId, st.mode, st.winnerId, st.loserId, ...st.win, st.winGems, ...st.loss, st.lossGems, now);
+    return Number(r.changes) === 1;
+  }
+
+  pendingSettlements(limit = 20): Settlement[] {
+    return (this.db.prepare("SELECT * FROM match_settlements WHERE status = 'pending' ORDER BY created_at LIMIT ?").all(limit) as unknown as SettlementRow[]).map(toSettlement);
+  }
+
+  settlement(matchId: string): Settlement | undefined {
+    const r = this.db.prepare("SELECT * FROM match_settlements WHERE match_id = ?").get(matchId) as unknown as SettlementRow | undefined;
+    return r && toSettlement(r);
+  }
+
+  markSettlement(matchId: string, status: "settled" | "pending" | "failed", actual?: SettlementActual, error?: string, now = Date.now()) {
+    this.db
+      .prepare("UPDATE match_settlements SET status = ?, actual = COALESCE(?, actual), error = ?, attempts = attempts + 1, settled_at = ? WHERE match_id = ?")
+      .run(status, actual ? JSON.stringify(actual) : null, error ?? null, status === "settled" ? now : null, matchId);
+  }
+
+  /** Rewarded (settled or pending) wins of a player since a time, across 1v1 modes. */
+  settlementWinsSince(userId: string, since: number): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM match_settlements WHERE winner_id = ? AND created_at >= ?").get(userId, since) as { n: number }).n;
+  }
+
+  /** Settlements between the same two players since a time (either way round). */
+  settlementPairCountSince(a: string, b: string, since: number): number {
+    return (
+      this.db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM match_settlements WHERE created_at >= ? AND ((winner_id = ? AND loser_id = ?) OR (winner_id = ? AND loser_id = ?))",
+        )
+        .get(since, a, b, b, a) as { n: number }
+    ).n;
+  }
+
+  /**
+   * Gems a player has won from 1v1 matches and still has "at stake": duel gem rewards that were minted, plus gems won
+   * in settlements, minus gems already lost in settlements. A loss can only ever take from this, never from gems
+   * that were bought.
+   */
+  matchGemsAtStake(userId: string): number {
+    const duel = (this.db.prepare("SELECT COALESCE(SUM(gems), 0) AS g FROM duel_rewards WHERE user_id = ? AND gem_status = 'minted'").get(userId) as { g: number }).g;
+    const rows = this.db.prepare("SELECT winner_id, loser_id, actual FROM match_settlements WHERE status = 'settled' AND (winner_id = ? OR loser_id = ?)").all(userId, userId) as {
+      winner_id: string;
+      loser_id: string;
+      actual: string | null;
+    }[];
+    let won = 0;
+    let lost = 0;
+    for (const r of rows) {
+      const a = r.actual ? (JSON.parse(r.actual) as SettlementActual) : null;
+      if (!a) continue;
+      if (r.winner_id === userId) won += a.wonGems;
+      if (r.loser_id === userId) lost += a.lostGems;
+    }
+    return Math.max(0, duel + won - lost);
   }
 
   createUser(args: { email: string; username: string; passwordHash: string; now?: number }): User {
@@ -477,3 +560,73 @@ export class Store {
     return this.getUserById(userId)!;
   }
 }
+
+// ------------------------------------------------------------------ match settlements
+
+export type MatchMode = "duel" | "war";
+/** [gold, food, iron] */
+export type Res3 = [number, number, number];
+
+export interface NewSettlement {
+  matchId: string;
+  mode: MatchMode;
+  winnerId: string;
+  loserId: string;
+  win: Res3;
+  winGems: number;
+  loss: Res3;
+  lossGems: number;
+}
+
+/** What actually moved on-chain (losses are limited by what the loser held, gains by the winner's storage). */
+export interface SettlementActual {
+  won: Res3;
+  lost: Res3;
+  wonGems: number;
+  lostGems: number;
+  tx: string;
+}
+
+export interface Settlement extends NewSettlement {
+  status: "pending" | "settled" | "failed";
+  actual: SettlementActual | null;
+  attempts: number;
+  error: string | null;
+  createdAt: number;
+}
+
+interface SettlementRow {
+  match_id: string;
+  mode: MatchMode;
+  winner_id: string;
+  loser_id: string;
+  win_gold: number;
+  win_food: number;
+  win_iron: number;
+  win_gems: number;
+  loss_gold: number;
+  loss_food: number;
+  loss_iron: number;
+  loss_gems: number;
+  status: Settlement["status"];
+  actual: string | null;
+  attempts: number;
+  error: string | null;
+  created_at: number;
+}
+
+const toSettlement = (r: SettlementRow): Settlement => ({
+  matchId: r.match_id,
+  mode: r.mode,
+  winnerId: r.winner_id,
+  loserId: r.loser_id,
+  win: [r.win_gold, r.win_food, r.win_iron],
+  winGems: r.win_gems,
+  loss: [r.loss_gold, r.loss_food, r.loss_iron],
+  lossGems: r.loss_gems,
+  status: r.status,
+  actual: r.actual ? (JSON.parse(r.actual) as SettlementActual) : null,
+  attempts: r.attempts,
+  error: r.error,
+  createdAt: r.created_at,
+});

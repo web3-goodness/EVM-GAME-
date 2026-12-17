@@ -1251,8 +1251,11 @@ button.ghost:hover:not(:disabled) {
 }
 .lobby-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 16px;
+}
+@media (max-width: 640px) {
+  .lobby-actions { grid-template-columns: minmax(0, 1fr); }
 }
 .action-card {
   position: relative;
@@ -2241,6 +2244,11 @@ button.danger {
   bottom: 16px;
   width: 300px;
   height: 256px;
+  /* the gaps between the buttons belong to the camera swipe underneath */
+  pointer-events: none;
+}
+.duel-actions > * {
+  pointer-events: auto;
 }
 .act {
   position: absolute;
@@ -2638,48 +2646,100 @@ button.danger {
   font-size: 11px;
   color: var(--muted);
 }
-.difficulty {
+/* training: opponent cards and the difficulty picker */
+.opponents {
   display: grid;
-  gap: 6px;
-  margin: 8px 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0;
 }
-.diff-row {
+.opp-card {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto 1fr;
   gap: 10px;
-  align-items: center;
+  align-items: start;
   text-align: left;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.03);
+  padding: 10px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--opp) 22%, transparent), rgba(255, 255, 255, 0.02) 60%);
   border: 1px solid var(--border);
+  color: var(--text);
 }
-.diff-row > span:nth-child(2) {
-  display: grid;
-  gap: 2px;
+.opp-card:hover {
+  border-color: color-mix(in srgb, var(--opp) 70%, var(--border-strong));
 }
-.diff-row.on {
+.opp-card.on {
   border-color: var(--gold-bright);
-  background: rgba(216, 180, 95, 0.1);
+  box-shadow: 0 0 0 1px var(--gold-bright), 0 8px 24px rgba(0, 0, 0, 0.35);
 }
-.diff-row .pips {
+.opp-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.opp-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.opp-tags .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+}
+.opp-tags .tag.rec {
+  color: var(--gold-bright);
+  background: rgba(216, 180, 95, 0.12);
+}
+.opp-blurb {
+  line-height: 1.35;
+}
+.diff-seg button {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+}
+.diff-seg .pips {
   display: flex;
   gap: 3px;
 }
-.diff-row .pips i {
-  width: 6px;
-  height: 14px;
+.diff-seg .pips i {
+  width: 5px;
+  height: 11px;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.12);
 }
-.diff-row .pips i.on {
+.diff-seg .pips i.on {
   background: var(--gold-bright);
 }
-.diff-row.perfect .pips i.on {
+.diff-seg .perfect .pips i.on {
   background: #ff8a66;
 }
-.practice-len {
-  margin: 4px 0 10px;
+.diff-blurb {
+  min-height: 2.6em;
+  margin: 6px 2px 10px;
+}
+/* points at the rival when the free camera has lost sight of them */
+.duel-marker {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(120, 24, 18, 0.75);
+  border: 2px solid rgba(255, 170, 140, 0.8);
+  color: #ffd9cc;
+  font-size: 18px;
+  box-shadow: 0 0 18px rgba(255, 80, 50, 0.45);
 }
 .training-stats {
   display: grid;
@@ -2815,8 +2875,9 @@ button.danger {
 }
 .duel-modes {
   display: grid;
-  grid-template-columns: 1.1fr 1fr;
+  grid-template-columns: 1fr 1.35fr;
   gap: 18px;
+  align-items: start;
 }
 .reward-row {
   display: flex;
@@ -2931,3 +2992,1105 @@ button.danger {
     display: none;
   }
 }
+
+@media (max-width: 560px) {
+  .opponents {
+    grid-template-columns: 1fr;
+  }
+  .opp-blurb {
+    display: none;
+  }
+  .opp-card.on .opp-blurb {
+    display: block;
+  }
+}
+
+/* duel: injury feedback, enemy tags, settings */
+.duel-hurt,
+.duel-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: opacity 0.25s linear;
+}
+.duel-hurt {
+  background: radial-gradient(ellipse at center, rgba(150, 0, 0, 0.1) 30%, rgba(140, 6, 6, 0.6) 72%, rgba(70, 0, 0, 0.92) 100%);
+}
+.duel-hurt.beat {
+  animation: hurt-beat 0.8s ease-in-out infinite;
+}
+@keyframes hurt-beat {
+  0%, 100% { transform: scale(1); filter: brightness(1); }
+  18% { transform: scale(1.03); filter: brightness(1.25); }
+}
+.duel-flash {
+  background: radial-gradient(ellipse at center, rgba(255, 40, 30, 0.15) 30%, rgba(200, 10, 10, 0.6) 100%);
+  transition: opacity 0.08s linear;
+}
+.duel-tag {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  font-size: 11px;
+  color: #e9e1cf;
+  text-shadow: 0 1px 2px #000;
+}
+.duel-tag .tag-bar {
+  width: 64px;
+  height: 5px;
+  background: rgba(0, 0, 0, 0.6);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.duel-tag .tag-bar i {
+  display: block;
+  height: 100%;
+  background: #c8483c;
+}
+.duel-tag.target .tag-bar i {
+  background: #f07a4a;
+}
+.duel-tag .tag-arrow {
+  color: #ffb347;
+  font-size: 16px;
+  line-height: 1;
+}
+.duel-tag:not(.target) {
+  opacity: 0.75;
+}
+.duel-settings {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0;
+}
+.set-row {
+  display: grid;
+  grid-template-columns: 1fr 120px 48px;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.set-row b {
+  font-weight: 600;
+  text-align: right;
+  font-size: 12px;
+}
+.set-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+.act.target {
+  right: 250px;
+  bottom: 190px;
+}
+.duel-menu {
+  max-height: calc(100vh - 90px);
+  overflow-y: auto;
+}
+
+/* training groups and the champion editor */
+.opp-wrap {
+  position: relative;
+}
+.opp-wrap .opp-card {
+  width: 100%;
+  height: 100%;
+  padding-right: 14px;
+}
+.opp-add {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+}
+.opp-add.on {
+  background: var(--gold, #d8b45f);
+  color: #1a1408;
+}
+.opp-num {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background: #d8b45f;
+  color: #1a1408;
+  font-weight: 700;
+  font-size: 12px;
+  display: grid;
+  place-items: center;
+  z-index: 1;
+}
+.champ-badge {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+.modal-back {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(4, 6, 10, 0.72);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.champ-editor {
+  max-width: 1100px !important;
+  width: 100%;
+  height: min(760px, calc(100vh - 32px));
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 16px;
+  padding: 14px;
+}
+.champ-view {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  min-height: 300px;
+}
+.champ-canvas,
+.champ-canvas canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.champ-view-tools {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 6px;
+}
+.champ-hint {
+  position: absolute;
+  left: 10px;
+  bottom: 8px;
+}
+.champ-options {
+  overflow-y: auto;
+  padding-right: 6px;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+}
+.champ-editor .opt-label {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted, #a99f8a);
+  margin-top: 6px;
+}
+.champ-editor .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.champ-editor .chip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 13px;
+}
+.champ-editor .chip.on {
+  border-color: #d8b45f;
+  background: rgba(216, 180, 95, 0.2);
+}
+.champ-editor .uniforms {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.champ-editor .chip.uni {
+  border-radius: 10px;
+  display: grid;
+  text-align: left;
+  gap: 2px;
+}
+.champ-editor .swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.champ-editor .swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.15);
+  padding: 0;
+}
+.champ-editor .swatch.on {
+  border-color: #d8b45f;
+  box-shadow: 0 0 0 2px rgba(216, 180, 95, 0.4);
+}
+.champ-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  position: sticky;
+  bottom: 0;
+  background: inherit;
+  padding: 8px 0;
+}
+@media (max-width: 760px) {
+  .champ-editor {
+    grid-template-columns: 1fr;
+    grid-template-rows: 42vh 1fr;
+    height: calc(100vh - 32px);
+  }
+}
+
+/* landscape phones: the weapon bar would cover the rival's health bar; it sits low in the middle instead */
+@media (max-height: 480px) {
+  .duel-weapons {
+    right: auto;
+    left: 50%;
+    bottom: 8px;
+    transform: translateX(-50%) scale(0.78);
+    transform-origin: bottom center;
+  }
+  .duel-weapons .wname {
+    display: none;
+  }
+}
+
+/* training: how many opponents */
+.opp-count {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 4px 0 10px;
+}
+.opp-count .seg {
+  width: 200px;
+}
+.opp-count .seg button {
+  font-weight: 700;
+  font-size: 16px;
+  padding: 7px;
+}
+
+/* compact practice result */
+.result-kicker {
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted, #9aa3b2);
+}
+.result-sub {
+  margin: 2px 0 6px;
+  font-size: 15px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.result-score {
+  font-weight: 700;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.result-main {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  width: 100%;
+  margin: 12px 0 8px;
+}
+.result-main .tstat b {
+  font-size: 24px;
+}
+.result-minor {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 16px;
+  font-size: 13px;
+  color: var(--muted, #9aa3b2);
+  margin-bottom: 14px;
+}
+.result-minor b {
+  color: var(--text, #e8e6df);
+  margin-left: 4px;
+}
+.result-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.result-row button {
+  flex: 1;
+}
+@media (max-width: 560px) {
+  .result-main {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* ---------------- Modern Warfare practice: the command map (Stage 3a) */
+.war {
+  position: fixed;
+  inset: 0;
+  background: #121812;
+  color: #ece9df;
+  user-select: none;
+}
+.war-map {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(100% - 300px);
+  height: 100%;
+  cursor: default;
+  touch-action: none;
+}
+.war-map.aiming {
+  cursor: crosshair;
+}
+.war-top {
+  position: absolute;
+  top: 10px;
+  left: 16px;
+  right: 316px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 16px;
+  pointer-events: none;
+}
+.war-hq {
+  position: relative;
+  padding: 6px 10px 12px;
+  background: rgba(8, 12, 10, 0.7);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.war-hq.red {
+  text-align: right;
+}
+.war-hq i {
+  position: absolute;
+  left: 10px;
+  bottom: 5px;
+  height: 4px;
+  max-width: calc(100% - 20px);
+  border-radius: 2px;
+}
+.war-hq.blue i {
+  background: #4f8fe8;
+}
+.war-hq.red i {
+  background: #e0524a;
+  left: auto;
+  right: 10px;
+}
+.war-clock {
+  display: grid;
+  justify-items: center;
+  padding: 4px 16px;
+  background: rgba(8, 12, 10, 0.75);
+  border-radius: 10px;
+}
+.war-clock span {
+  font-size: 22px;
+  font-weight: 700;
+}
+.war-clock small {
+  font-size: 11px;
+  opacity: 0.8;
+}
+.war-intent {
+  position: absolute;
+  top: 64px;
+  right: 316px;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(120, 30, 26, 0.55);
+  pointer-events: none;
+}
+.war-panel {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 300px;
+  height: 100%;
+  overflow-y: auto;
+  padding: 12px 14px;
+  background: #151b15;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 13px;
+}
+.war-panel h4 {
+  margin: 12px 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+.war-res {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.war-res div {
+  display: grid;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.war-res div:first-child {
+  grid-column: span 2;
+}
+.war-res b {
+  font-size: 16px;
+}
+.war-res span {
+  font-size: 11px;
+  opacity: 0.7;
+}
+.war-foe {
+  margin-top: 6px;
+}
+.war-build,
+.war-orders,
+.war-sel {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.war-sel {
+  grid-template-columns: repeat(4, 1fr);
+}
+.war-panel button {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: inherit;
+  border-radius: 8px;
+  padding: 6px 7px;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.war-panel button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.war-panel button.on {
+  border-color: #ffd27a;
+  background: rgba(255, 210, 122, 0.15);
+}
+.war-build button {
+  display: grid;
+}
+.war-build button span {
+  font-size: 10px;
+  opacity: 0.75;
+}
+.war-panel kbd {
+  float: right;
+  font-size: 10px;
+  opacity: 0.6;
+}
+.war-queue {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  min-height: 22px;
+}
+.war-job {
+  position: relative;
+  overflow: hidden;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(79, 143, 232, 0.25);
+  font-size: 10px;
+  font-weight: 700;
+}
+.war-job i {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: #9cff9c;
+}
+.war-selected {
+  margin-top: 8px;
+  font-size: 12px;
+  display: grid;
+  gap: 2px;
+}
+.war-hint {
+  color: #ffd27a;
+  font-size: 12px;
+}
+.war-reject {
+  color: #ff8a7a;
+  font-size: 12px;
+}
+.war-help {
+  margin-top: 12px;
+  line-height: 1.5;
+}
+.war-over {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+.war-over .card {
+  width: min(520px, 92vw);
+  padding: 24px;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.war-surrender {
+  position: absolute;
+  left: 16px;
+  bottom: 14px;
+}
+.war-paused {
+  position: absolute;
+  left: calc(50% - 150px);
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.7);
+}
+
+/* Modern Warfare: the 3D battlefield, its minimap and camera buttons */
+.war-3d {
+  overflow: hidden;
+}
+.war-box {
+  position: absolute;
+  display: none;
+  border: 1px solid #9cff9c;
+  background: rgba(156, 255, 156, 0.08);
+  pointer-events: none;
+}
+.war-minimap {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  width: 300px;
+  height: 186px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  touch-action: none;
+}
+.war-camera {
+  position: absolute;
+  left: 320px;
+  bottom: 14px;
+  display: flex;
+  gap: 6px;
+}
+.war-camera button {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 8px;
+  font-size: 18px;
+  background: rgba(20, 26, 20, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ece9df;
+}
+.war-stats {
+  position: absolute;
+  left: 12px;
+  top: 64px;
+  font: 12px/1.4 ui-monospace, monospace;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+.war-leave {
+  position: absolute;
+  left: 16px;
+  top: 64px;
+  z-index: 5;
+}
+.war-is3d .war-surrender {
+  bottom: auto;
+  top: 64px;
+  left: auto;
+  right: 316px;
+  margin-top: 30px;
+}
+@media (max-width: 900px) {
+  .war-minimap {
+    width: 180px;
+    height: 112px;
+  }
+  .war-camera {
+    left: 200px;
+  }
+}
+
+/* ---- the colony in 3D (preview) ---- */
+.colony3d-host {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #b9c7d3;
+}
+.colony3d-canvas {
+  display: block;
+  touch-action: none;
+}
+.colony3d-tip {
+  position: absolute;
+  pointer-events: none;
+  display: grid;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(14, 16, 20, 0.86);
+  border: 1px solid rgba(224, 180, 90, 0.45);
+  font-size: 12px;
+  color: #efe6d2;
+  white-space: nowrap;
+}
+.colony3d-tip b {
+  font-family: Cinzel, serif;
+  color: #f0cd6e;
+}
+.colony3d-camera {
+  position: absolute;
+  right: 12px;
+  bottom: 86px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.colony3d-camera button {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid rgba(224, 180, 90, 0.4);
+  background: rgba(14, 16, 20, 0.78);
+  color: #f0cd6e;
+  font-size: 18px;
+  cursor: pointer;
+}
+.colony3d-stats {
+  position: absolute;
+  left: 10px;
+  top: 44px;
+  font: 12px ui-monospace, monospace;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  padding: 4px 8px;
+  border-radius: 6px;
+  pointer-events: none;
+}
+.map-view-toggle {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 2;
+}
+
+/* Attack panel: the Modern Warfare entry above the raid targets */
+.attack-modern {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  border: 1px solid rgba(214, 170, 82, 0.45);
+  border-radius: 12px;
+  background: rgba(214, 170, 82, 0.08);
+}
+.attack-modern p { margin: 4px 0 0; }
+.attack-modern button { flex: none; }
+.attack-raid-title { margin: 4px 0 10px; font-size: 14px; }
+
+/* Live Modern Warfare: PLAY and the search screen */
+.play-btn { font-size: 22px; letter-spacing: 0.12em; }
+.live-card { width: min(460px, 92vw); text-align: center; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+.live-card .wide { width: 100%; }
+.live-found { color: #7be08a; }
+.live-spinner {
+  width: 54px; height: 54px; border-radius: 50%;
+  border: 4px solid rgba(214, 170, 82, 0.2); border-top-color: #d6aa52;
+  animation: live-spin 0.9s linear infinite; margin: 6px auto;
+}
+@keyframes live-spin { to { transform: rotate(360deg); } }
+.war-intent.war-live { background: rgba(40, 140, 70, 0.85); color: #fff; }
+.war-intent.war-live.gone { background: rgba(190, 120, 30, 0.9); }
+
+/* ---- Modern Warfare: simple commands (Stage 2A) ---- */
+.war-is3d .war-camera { left: 12px; bottom: 208px; }
+.war-cmdbar {
+  position: absolute; left: 330px; right: 316px; bottom: 12px;
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center;
+  pointer-events: none;
+}
+.war-cmdbar > * { pointer-events: auto; }
+.war-cmd {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-width: 104px; min-height: 58px; padding: 6px 12px; border-radius: 12px;
+  background: rgba(18, 26, 20, 0.88); border: 2px solid rgba(255, 255, 255, 0.22); color: #f2efe4;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); cursor: pointer; touch-action: manipulation;
+}
+.war-cmd b { font-size: 17px; letter-spacing: 0.08em; }
+.war-cmd small { font-size: 10px; opacity: 0.75; margin-top: 2px; }
+.war-cmd:hover { border-color: rgba(255, 255, 255, 0.5); }
+.war-cmd.on { border-color: #9cff9c; background: rgba(40, 90, 50, 0.92); }
+.war-cmd.attack { border-color: rgba(255, 140, 110, 0.6); }
+.war-cmd.attack.on { border-color: #ffb08a; background: rgba(120, 50, 30, 0.92); }
+.war-cmd.retreat { border-color: rgba(240, 200, 100, 0.55); }
+.war-cmd.more { min-width: 56px; }
+.war-cmd-count, .war-cmd-hint {
+  padding: 6px 12px; border-radius: 999px; background: rgba(0, 0, 0, 0.6); color: #f2efe4; font-size: 13px;
+}
+.war-more {
+  display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; width: 100%;
+}
+.war-more button { padding: 6px 10px; border-radius: 8px; background: rgba(18, 26, 20, 0.9); color: #f2efe4; border: 1px solid rgba(255, 255, 255, 0.2); }
+.war-more button.on { border-color: #9cff9c; }
+.war-sel { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.war-sel button { min-height: 38px; font-size: 14px; }
+.war-sel-all { grid-column: span 2; font-weight: 700; }
+.war-squad { display: grid; grid-template-columns: 1fr 70px 38px; gap: 6px; align-items: center; margin: 3px 0; }
+.war-hpbar { display: block; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.war-hpbar b { display: block; height: 100%; }
+.war-squad small { text-align: right; opacity: 0.8; }
+.war-strength {
+  position: absolute; top: 64px; left: 50%; transform: translateX(calc(-50% - 150px));
+  display: flex; gap: 8px; align-items: center; font-size: 11px; color: #f2efe4;
+  padding: 4px 10px; border-radius: 999px; background: rgba(0, 0, 0, 0.55); pointer-events: none; white-space: nowrap;
+}
+.war-strength i { display: block; width: 160px; height: 8px; border-radius: 4px; background: #e0524a; overflow: hidden; }
+.war-strength i b { display: block; height: 100%; background: #4f8fe8; transition: width 0.5s; }
+.war-tut {
+  position: absolute; left: 16px; top: 108px; width: 320px; z-index: 6;
+  padding: 12px 14px; border-radius: 12px; background: rgba(14, 20, 16, 0.94);
+  border: 1px solid rgba(214, 170, 82, 0.6); color: #f2efe4; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.war-tut-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.war-tut p { margin: 8px 0 0; font-size: 13px; line-height: 1.45; }
+.war-tut .primary { margin-top: 10px; width: 100%; }
+.war-tut-ok { color: #7be08a; font-weight: 700; }
+
+/* phones and small screens: a narrower panel, a smaller minimap, the command bar along the bottom */
+@media (max-width: 900px) {
+  .war-panel { width: 210px; padding: 8px 10px; font-size: 12px; }
+  .war-map { width: calc(100% - 210px); }
+  .war-minimap { width: 150px; height: 93px; left: 8px; bottom: 8px; }
+  .war-is3d .war-camera { left: 8px; bottom: 108px; }
+  .war-cmdbar { left: 166px; right: 218px; bottom: 8px; gap: 5px; }
+  .war-cmd { min-width: 74px; min-height: 50px; padding: 4px 6px; }
+  .war-cmd b { font-size: 13px; }
+  .war-cmd small { display: none; }
+  .war-cmdbar { flex-wrap: nowrap; }
+  .war-cmd.more { min-width: 40px; }
+  .war-cmd-count { display: none; }
+  .war-top { right: 210px; }
+  .war-strength { display: none; }
+  .war-tut { width: 250px; top: 96px; }
+  .war-help { display: none; }
+}
+
+/* ---- the realm beyond the town: place labels and the realm button */
+.colony3d-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
+.colony3d-label {
+  position: absolute; left: 0; top: 0; pointer-events: auto; white-space: nowrap;
+  font: 600 12px/1.2 system-ui, sans-serif; color: #f6ecd2; background: rgba(28, 22, 14, 0.78);
+  border: 1px solid rgba(224, 180, 90, 0.7); border-radius: 6px; padding: 3px 8px; cursor: pointer;
+  text-shadow: 0 1px 1px #000;
+}
+.colony3d-label:hover { background: rgba(60, 44, 20, 0.92); border-color: #e0b45a; }
+.colony3d-label.unclaimed { color: #cfc6b2; background: rgba(28, 26, 24, 0.6); border-style: dashed; border-color: rgba(210, 200, 180, 0.55); font-weight: 500; }
+.colony3d-camera .colony3d-realm-btn { width: auto; padding: 0 10px; font-weight: 700; font-size: 13px; }
+@media (max-width: 700px) { .colony3d-label { font-size: 10px; padding: 2px 6px; } }
+
+/* ================================================================== buttons: one consistent system
+   Every button is a centred, single-line, comfortably sized control with a visible keyboard focus ring. */
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.06s, background 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s;
+}
+button:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+button.big {
+  flex-direction: column;
+  gap: 2px;
+  min-height: 52px;
+  border-radius: 12px;
+  white-space: normal;
+  text-align: center;
+}
+button.wide {
+  min-height: 44px;
+}
+button.link,
+button.close {
+  min-height: 0;
+}
+button.ghost:hover:not(:disabled) {
+  color: var(--gold-bright);
+}
+button.danger:hover:not(:disabled) {
+  background: linear-gradient(180deg, #bd4334, #82241b);
+}
+.seg button {
+  min-height: 40px;
+}
+/* short control labels stay on one line (card-like buttons, e.g. weapon cards, wrap as before) */
+button.primary:not(.big),
+button.ghost,
+button.danger,
+button.signout,
+button.war-leave,
+button.war-surrender,
+.seg button {
+  white-space: nowrap;
+}
+
+/* Sign out: a clear pill in the profile chip, never wrapping onto two lines */
+button.signout {
+  margin-left: 6px;
+  padding: 7px 14px;
+  min-height: 36px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-strong);
+}
+button.signout:hover:not(:disabled) {
+  background: rgba(232, 97, 95, 0.16);
+  border-color: rgba(232, 97, 95, 0.7);
+  color: #ffd9d6;
+}
+.profile-chip {
+  align-items: center;
+}
+
+/* Leave battle: always visible over the battlefield, high-contrast, big tap target */
+button.war-leave {
+  z-index: 30;
+  padding: 9px 16px;
+  min-height: 42px;
+  border-radius: 999px;
+  font-size: 14px;
+  color: #fff;
+  background: rgba(14, 18, 27, 0.88);
+  border: 1px solid rgba(232, 97, 95, 0.75);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
+}
+button.war-leave:hover:not(:disabled) {
+  background: linear-gradient(180deg, #a3372c, #6e1d16);
+  border-color: #ff8a7f;
+}
+button.war-surrender {
+  z-index: 30;
+  border-radius: 999px;
+  padding: 8px 16px;
+  background: rgba(14, 18, 27, 0.85);
+}
+
+/* touch screens: 44px targets */
+@media (pointer: coarse) {
+  button {
+    min-height: 44px;
+  }
+  button.link,
+  button.close {
+    min-height: 36px;
+  }
+}
+@media (max-width: 640px) {
+  .lobby-top {
+    gap: 8px;
+  }
+  .profile-chip .chip-names .muted {
+    display: none;
+  }
+  button.signout {
+    padding: 7px 11px;
+  }
+  button.war-leave {
+    left: 10px;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    padding: 8px 13px;
+    font-size: 13px;
+  }
+}
+
+/* Modern Warfare on a portrait phone: battlefield on top, build/troops panel as a sheet underneath */
+@media (max-width: 600px) and (orientation: portrait) {
+  .war-map { width: 100%; height: 60%; }
+  .war-panel {
+    top: 60%; height: 40%; width: 100%;
+    border-left: none; border-top: 1px solid rgba(216, 180, 95, 0.3);
+    padding: 8px 10px 14px;
+  }
+  .war-top { left: 8px; right: 8px; top: 8px; gap: 6px; }
+  button.war-leave { top: 60px; left: 8px; }
+  .war-is3d .war-surrender, .war-surrender { top: 60px; right: 8px; left: auto; bottom: auto; margin-top: 0; }
+  .war-intent { top: 108px; right: 8px; max-width: 60%; font-size: 11px; }
+  .war-minimap { width: 120px; height: 75px; left: 8px; bottom: calc(40% + 8px); }
+  .war-is3d .war-camera { left: 8px; bottom: calc(40% + 92px); }
+  .war-cmdbar { left: 136px; right: 8px; bottom: calc(40% + 8px); }
+  .war-tut { width: calc(100% - 24px); left: 12px; top: 150px; }
+}
+
+/* Champion Duel hub on a phone: profile stacks, stats wrap inside the card */
+@media (max-width: 640px) {
+  .duel-main { padding: 8px 12px 32px; width: 100%; min-width: 0; box-sizing: border-box; grid-template-columns: minmax(0, 1fr); }
+  .duel-profile { flex-direction: column; text-align: center; }
+  .duel-profile .record { justify-content: center; }
+  .duel-profile > * { min-width: 0; max-width: 100%; }
+  .weapon-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .duel-modes { grid-template-columns: minmax(0, 1fr); }
+  .duel-modes > * { min-width: 0; }
+}
+
+/* 1v1 spoils (resources and gems won or lost), on the Duel and Modern Warfare result screens */
+.spoils {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  margin: 10px 0 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+}
+.spoils.win { background: rgba(103, 194, 122, 0.1); border-color: rgba(103, 194, 122, 0.45); }
+.spoils.loss { background: rgba(232, 97, 95, 0.1); border-color: rgba(232, 97, 95, 0.45); }
+.spoils.none { display: block; color: var(--muted); font-size: 13px; }
+.spoils-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); }
+.spoils-amounts { font-size: 17px; color: var(--gold-bright); }
+.spoils.loss .spoils-amounts { color: #ffb4ae; }
+.spoils-status { font-size: 12px; color: var(--muted); }
+.spoils-status.done { color: var(--ok); }
+.spoils-note { font-size: 12px; color: var(--muted); }
+
+/* ---- Champion Duel: the arena menu as a readable panel, and the practice pause */
+.duel-menu {
+  width: min(380px, calc(100vw - 24px));
+  max-height: calc(100vh - 90px);
+  overflow-y: auto;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  z-index: 40;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+.duel-menu-head { display: flex; align-items: center; justify-content: space-between; }
+.duel-menu-head b { font-family: var(--display); font-size: 16px; color: var(--gold-bright); }
+.duel-menu-head button.close { margin: 0; padding: 0 4px; font-size: 24px; }
+.duel-menu-title {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+.duel-menu .seg button { flex: 1; font-size: 13px; }
+.duel-menu .duel-settings { gap: 8px; font-size: 13px; }
+.duel-keys { display: grid; gap: 6px; margin: 0; font-size: 13px; line-height: 1.35; color: var(--text); }
+.duel-key-row { display: grid; grid-template-columns: 128px 1fr; gap: 10px; align-items: center; }
+.duel-key-row dt, .duel-key-row dd { margin: 0; }
+.duel-key-row dd { color: #d7d0c2; }
+.duel-keys kbd {
+  display: inline-block;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font: 600 12px/1.2 var(--ui);
+  color: var(--gold-bright);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+.duel-menu-tip { margin: 2px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+.duel-menu-tip b { color: var(--text); }
+.duel-pause-btn { font-size: 16px; }
+.duel-paused {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  display: grid;
+  place-items: center;
+  background: rgba(6, 8, 12, 0.55);
+  backdrop-filter: blur(3px);
+}
+.duel-paused-card {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  width: min(340px, calc(100vw - 32px));
+  padding: 24px 22px;
+  border-radius: 16px;
+  text-align: center;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+.duel-paused-card p { margin: 0; }
+.duel-paused-title { font-family: var(--display); font-size: 30px; color: var(--gold-bright); }
+@media (max-width: 640px) {
+  .duel-menu { position: fixed; left: 12px; right: 12px; top: 64px; width: auto; max-height: calc(100vh - 80px); }
+  .duel-key-row { grid-template-columns: 112px 1fr; }
+}
+.duel-menu .set-check {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.duel-menu .set-check input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--gold); }
+.duel-menu .set-row { gap: 10px; font-size: 13px; }
+.duel-menu .duel-settings > .muted.small { margin-top: 4px; }
