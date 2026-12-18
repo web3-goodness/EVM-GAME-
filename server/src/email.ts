@@ -1,3 +1,5 @@
+import { isHostedTest } from "./config.ts";
+
 /**
  * Sends the verification code.
  * - Production: a real provider (EMAIL_PROVIDER=resend) is required; codes are emailed and never returned to the browser.
@@ -12,6 +14,14 @@ const RESEND_URL = "https://api.resend.com/emails";
 
 export function createEmailer(env: NodeJS.ProcessEnv, send: typeof fetch = fetch): Emailer {
   const production = env.NODE_ENV === "production";
+  if (isHostedTest(env)) {
+    return {
+      dev: false,
+      async sendVerification() {
+        throw new Error("Email verification is disabled in hosted test mode.");
+      },
+    };
+  }
   if (env.EMAIL_PROVIDER === "resend") {
     const key = env.RESEND_API_KEY;
     const from = env.EMAIL_FROM;

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { productionProblems, assertProductionReady, webOrigins } from "./config.ts";
+import { productionProblems, assertProductionReady, isHostedTest, webOrigins } from "./config.ts";
 import { createEmailer } from "./email.ts";
 import { WalletVault } from "./wallet.ts";
 
@@ -23,6 +23,26 @@ const good = {
 test("production config: a complete configuration passes", () => {
   assert.deepEqual(productionProblems(good), []);
   assert.doesNotThrow(() => assertProductionReady(good));
+});
+
+test("hosted test config: production starts without email, payment, or blockchain credentials", () => {
+  const hosted = {
+    NODE_ENV: "production",
+    HOSTED_TEST_MODE: "1",
+    WALLET_ENCRYPTION_KEY: "a".repeat(64),
+    WEB_URL: "https://empire-wars.vercel.app",
+    DATA_DIR: "/var/data",
+  };
+  assert.deepEqual(productionProblems(hosted), []);
+  assert.doesNotThrow(() => assertProductionReady(hosted));
+  assert.equal(isHostedTest({ ...hosted, NODE_ENV: "development" }), false);
+  assert.match(productionProblems({ ...hosted, HOSTED_TEST_MODE: "true" }).join(), /HOSTED_TEST_MODE/);
+  assert.match(productionProblems({ ...hosted, WEB_URL: "https://one.app,https://two.app" }).join(), /exactly one WEB_URL/);
+  assert.match(productionProblems({ ...hosted, RESEND_API_KEY: "key" }).join(), /RESEND_API_KEY/);
+  assert.match(productionProblems({ ...hosted, RPC_URL: "https://rpc.example" }).join(), /RPC_URL/);
+  assert.match(productionProblems({ ...hosted, STRIPE_SECRET_KEY: "sk_test_x" }).join(), /STRIPE_SECRET_KEY/);
+  assert.match(productionProblems({ ...hosted, WALLET_ENCRYPTION_KEY: undefined }).join(), /WALLET_ENCRYPTION_KEY/);
+  assert.match(productionProblems({ ...hosted, DATA_DIR: undefined }).join(), /DATA_DIR/);
 });
 
 test("production config: refuses missing or unsafe settings, without echoing secret values", () => {
@@ -59,6 +79,12 @@ test("web origins: exact, comma-separated, trailing slash removed", () => {
 
 test("email: production refuses the dev emailer", () => {
   assert.throws(() => createEmailer({ NODE_ENV: "production" }), /No email provider in production/);
+});
+
+test("email: hosted test mode cannot log or send verification codes", async () => {
+  const emailer = createEmailer({ NODE_ENV: "production", HOSTED_TEST_MODE: "1" });
+  assert.equal(emailer.dev, false);
+  await assert.rejects(emailer.sendVerification("p@example.com", "123456"), /disabled in hosted test mode/);
 });
 
 test("email: resend provider sends through the provider and reports failures", async () => {

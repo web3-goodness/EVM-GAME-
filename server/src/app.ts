@@ -32,10 +32,14 @@ export interface AppOptions {
   stripeWebhookSecret?: string;
   /** Credit gems without payment (local chain only). */
   devFakePayments?: boolean;
+  /** Temporary test deployment: no email, payments, or blockchain services. */
+  hostedTestMode?: boolean;
 }
 
-export function createApp({ minter, store, emailer, vault, relay, webUrl, webOrigins, trustProxy, stripe, stripeWebhookSecret, devFakePayments }: AppOptions) {
+export function createApp({ minter, store, emailer, vault, relay, webUrl, webOrigins, trustProxy, stripe, stripeWebhookSecret, devFakePayments, hostedTestMode = false }: AppOptions) {
   const fake = Boolean(devFakePayments);
+  if (hostedTestMode && (minter || relay || stripe || stripeWebhookSecret || devFakePayments))
+    throw new Error("Hosted test mode cannot start with blockchain services or payments enabled.");
   if (fake && !minter) throw new Error("DEV_FAKE_PAYMENTS needs a chain minter.");
   if (fake && minter!.chainId !== LOCAL_CHAIN_ID) {
     throw new Error(`DEV_FAKE_PAYMENTS is only allowed on the local chain (${LOCAL_CHAIN_ID}), not ${minter!.chainId}.`);
@@ -92,10 +96,13 @@ export function createApp({ minter, store, emailer, vault, relay, webUrl, webOri
       devFakePayments: fake,
       accounts: Boolean(store),
       game: Boolean(relay),
+      hostedTestMode,
+      gemPurchasesAvailable: fake || Boolean(minter && stripe),
+      gemRewardsAvailable: Boolean(minter && !hostedTestMode),
     });
   });
 
-  if (store && emailer && vault) app.use("/api/account", accountsRouter({ store, emailer, vault }));
+  if (store && emailer && vault) app.use("/api/account", accountsRouter({ store, emailer, vault, hostedTestMode }));
   if (store && relay) app.use("/api/game", gameRouter({ store, relay }));
 
   // Champion Duel (1v1) record and ranking. The fights themselves run over the /ws/duel WebSocket.

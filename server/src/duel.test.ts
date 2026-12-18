@@ -209,6 +209,64 @@ describe("champion duel service", () => {
     assert.equal(store.recordDuel(m, r), false);
   });
 
+  it("hosted test mode preserves duel progression but skips gem rewards and minting", async () => {
+    const hostedHttp = createServer();
+    const hostedService = new DuelService({ store, minter, gemRewardsEnabled: false, tickMs: 2, log: () => undefined }).attach(hostedHttp);
+    await new Promise<void>((r) => hostedHttp.listen(0, r));
+    const hostedUrl = `ws://127.0.0.1:${(hostedHttp.address() as AddressInfo).port}/ws/duel`;
+    const d = player(store, "dora", 0);
+    const e = player(store, "elena", 1);
+    const A = new Bot(hostedUrl);
+    const B = new Bot(hostedUrl);
+    await Promise.all([A.open(), B.open()]);
+    A.send({ t: "hello", token: d.token });
+    B.send({ t: "hello", token: e.token });
+    await Promise.all([A.wait("welcome"), B.wait("welcome")]);
+    A.send({ t: "queue" });
+    B.send({ t: "queue" });
+    await Promise.all([A.wait("match"), B.wait("match")]);
+    A.send({ t: "ready" });
+    B.send({ t: "ready" });
+
+    let fighting = true;
+    let seq = 0;
+    const drive = (async () => {
+      while (fighting) {
+        const last = [...A.msgs].reverse().find((m) => m.t === "s") as { f: number[][] } | undefined;
+        if (last) {
+          const [ax, az] = last.f[0];
+          const [bx, bz] = last.f[1];
+          const distance = Math.hypot(bx - ax, bz - az) || 1;
+          A.send({ t: "in", seq: ++seq, mx: distance > 1.6 ? (bx - ax) / distance : 0, mz: distance > 1.6 ? (bz - az) / distance : 0, block: false, lock: true, hold: 1, acts: [] });
+        }
+        await new Promise((r) => setTimeout(r, 4));
+      }
+    })();
+    try {
+      const [ea, eb] = await Promise.all([A.wait("end", () => true, 60000), B.wait("end", () => true, 60000)]);
+      fighting = false;
+      await drive;
+      const reward = ea.rewards as { outcome: string; points: number; xp: number; gems: number; note: string };
+      assert.equal(reward.outcome, "win");
+      assert.equal(reward.points, 30);
+      assert.equal(reward.xp, 60);
+      assert.equal(reward.gems, 0);
+      assert.match(reward.note, /unavailable on this hosted test server/);
+      assert.equal((eb.rewards as { gems: number }).gems, 0);
+      assert.equal(store.duelProfile(d.id).gemsEarned, 0);
+      assert.equal(store.pendingDuelGems().some((p) => p.userId === d.id || p.userId === e.id), false);
+      const calls = minter.calls;
+      await hostedService.settleGems();
+      assert.equal(minter.calls, calls);
+    } finally {
+      fighting = false;
+      A.close();
+      B.close();
+      hostedService.close();
+      await new Promise<void>((resolve) => hostedHttp.close(() => resolve()));
+    }
+  });
+
   it("leaving a match forfeits it, and an early walkover pays nothing", async () => {
     const A = new Bot(url);
     const B = new Bot(url);

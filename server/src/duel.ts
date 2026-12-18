@@ -55,8 +55,10 @@ const MAX_INPUT_QUEUE = 6;
 export interface DuelServiceOptions {
   store: Store;
   minter?: GemMinter;
+  /** Disable blockchain gem rewards without affecting points, XP, or rating changes. */
+  gemRewardsEnabled?: boolean;
   /** 1v1 resource/gem stakes, settled on-chain through MatchRewards (off when not given) */
-  stakes?: { rules: MatchRewardRules; settler?: MatchSettler };
+  stakes?: { rules: MatchRewardRules; settler?: MatchSettler; enabled?: boolean };
   /** milliseconds per simulation tick (tests run faster) */
   tickMs?: number;
   /** how long to wait for both players' arenas to load before starting anyway */
@@ -157,7 +159,7 @@ export class DuelService {
     }, 3000);
     this.pingTimer.unref?.();
     // Gems from earlier matches that couldn't be minted yet (chain down) are retried now and then.
-    void this.settleGems();
+    if (this.opts.gemRewardsEnabled !== false) void this.settleGems();
     return this;
   }
 
@@ -479,7 +481,7 @@ export class DuelService {
       const outcome: DuelOutcome = result.winner === -1 ? "draw" : result.winner === seat ? "win" : "loss";
       const base = DUEL_REWARDS[outcome];
       let points = base.points;
-      let gems = base.gems;
+      let gems = this.opts.gemRewardsEnabled === false ? 0 : base.gems;
       const notes: string[] = [];
       const me = ratings[seat];
       const opp = ratings[1 - seat];
@@ -500,6 +502,8 @@ export class DuelService {
         notes.push(`Daily gem limit reached (${DUEL_REWARDS.dailyGemWins} wins).`);
       }
       if (gems > 0 && (!this.opts.minter || !u.walletAddress)) notes.push("Gems will be delivered when the network is back.");
+      if (this.opts.gemRewardsEnabled === false && base.gems > 0)
+        notes.push("Gem rewards are unavailable on this hosted test server.");
       return { userId: u.id, outcome, points, xp: base.xp, gems, note: notes.join(" ") || null, mmr };
     });
     const recorded = store.recordDuel(
@@ -528,7 +532,7 @@ export class DuelService {
           walkover: result.reason === "forfeit",
           fought,
           complete: true,
-        }, t)
+        }, t, this.opts.stakes.enabled !== false)
       : undefined;
     m.seats.forEach((c, seat) => {
       const r = rewards[seat];
@@ -540,12 +544,13 @@ export class DuelService {
         ...(stakes ? { stakes: stakes[seat] } : {}),
       });
     });
-    void this.settleGems();
+    if (this.opts.gemRewardsEnabled !== false) void this.settleGems();
     void this.opts.stakes?.settler?.run();
   }
 
   /** Mint every pending gem reward. Safe to run any number of times: each mint has a unique order id. */
   async settleGems() {
+    if (this.opts.gemRewardsEnabled === false) return;
     const minter = this.opts.minter;
     if (!minter || this.settling) return;
     this.settling = true;

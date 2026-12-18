@@ -9,6 +9,51 @@ Three parts, deployed in this order. Each step needs your accounts and approval;
 
 Vercel cannot host the game server: it needs always-on WebSockets and a persistent disk.
 
+## Temporary hosted test deployment (Vercel + Render)
+
+To test accounts and live multiplayer without deploying contracts, connecting to a blockchain, enabling payments,
+or configuring an email provider, deploy the backend to Render and frontend to Vercel as below. This mode bypasses
+email ownership verification, so it is temporary and unsuitable for a public production launch. Turn it off and
+restore the normal production OTP/email settings before making the game public.
+
+Render:
+
+- Root directory: `server`
+- Build command: `npm install`
+- Start command: `npm start`
+- Node.js: 22.13 or newer (the server package declares `engines.node >=22.13`)
+- Persistent disk mount path: `/var/data`; keep one backend instance for multiplayer WebSockets.
+- Environment variables:
+
+```text
+NODE_ENV=production
+HOSTED_TEST_MODE=1
+WALLET_ENCRYPTION_KEY=<64 hex characters>
+DATA_DIR=/var/data
+WEB_URL=https://<your-vercel-domain>
+TRUST_PROXY=1
+```
+
+Render supplies `PORT`. Generate the wallet key once with
+`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` and retain it with the persistent database.
+Do not configure email credentials, Stripe, RPC, contract addresses, or blockchain private keys. The backend rejects
+these settings while hosted-test mode is enabled. It still provides authentication, profiles, matchmaking, battle
+results, rankings, XP, points and MMR; gem rewards and on-chain match settlements are disabled.
+
+Vercel:
+
+- Root directory: `web`
+- Build command: `npm run build`
+- Output directory: `dist`
+- Environment variable:
+
+```text
+VITE_PAYMENT_SERVER=https://<your-render-service>.onrender.com
+```
+
+`VITE_PAYMENT_SERVER` is the existing frontend variable for its API base; the frontend derives `wss://` multiplayer
+URLs from it. Do not configure `VITE_RPC_URL` for this no-blockchain mode. Set `WEB_URL` to the exact Vercel origin.
+
 ---
 
 ## 1. Contracts (Base Sepolia)

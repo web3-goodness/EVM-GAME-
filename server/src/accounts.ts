@@ -44,9 +44,10 @@ export interface AccountsOptions {
   store: Store;
   emailer: Emailer;
   vault: WalletVault;
+  hostedTestMode?: boolean;
 }
 
-export function accountsRouter({ store, emailer, vault }: AccountsOptions): Router {
+export function accountsRouter({ store, emailer, vault, hostedTestMode = false }: AccountsOptions): Router {
   const router = Router();
   const ip = (req: Request) => req.ip ?? "unknown";
 
@@ -84,7 +85,12 @@ export function accountsRouter({ store, emailer, vault }: AccountsOptions): Rout
 
     let user: User;
     try {
-      user = store.createUser({ email: (email as string).trim(), username: (username as string).trim(), passwordHash: await hashPassword(password as string) });
+      user = store.createUser({
+        email: (email as string).trim(),
+        username: (username as string).trim(),
+        passwordHash: await hashPassword(password as string),
+        emailVerified: hostedTestMode,
+      });
     } catch (e) {
       if (e instanceof TakenError) {
         return void res.status(409).json({ error: e.field === "email" ? "An account with this email already exists." : "That username is taken." });
@@ -93,15 +99,21 @@ export function accountsRouter({ store, emailer, vault }: AccountsOptions): Rout
     }
 
     user = ensureWallet(user);
-    const { code, sent } = await sendCode(user);
+    const verification = hostedTestMode ? undefined : await sendCode(user);
     const token = randomToken();
     store.createSession(user.id, token);
     // In dev we return the code so the UI can show it; a real deployment emails it and never returns it.
-    res.status(201).json({ token, user: publicUser(user), emailSent: sent, ...(emailer.dev ? { devCode: code } : {}) });
+    res.status(201).json({
+      token,
+      user: publicUser(user),
+      emailSent: verification?.sent ?? false,
+      ...(!hostedTestMode && emailer.dev && verification ? { devCode: verification.code } : {}),
+    });
   });
 
   // -------------------------------------------------------- email verification
   router.post("/verify", requireAuth(store), (req: Request, res: Response) => {
+    if (hostedTestMode) return void res.status(410).json({ error: "Email verification is disabled in hosted test mode." });
     if (!codeLimit.take(ip(req))) return void res.status(429).json({ error: "Too many attempts. Try again later." });
     const { code } = (req.body ?? {}) as Record<string, unknown>;
     if (typeof code !== "string" || !/^\d{6}$/.test(code)) return void res.status(400).json({ error: "Enter the 6-digit code." });
@@ -111,6 +123,7 @@ export function accountsRouter({ store, emailer, vault }: AccountsOptions): Rout
   });
 
   router.post("/resend", requireAuth(store), async (req: Request, res: Response) => {
+    if (hostedTestMode) return void res.status(410).json({ error: "Email verification is disabled in hosted test mode." });
     if (!codeLimit.take(ip(req))) return void res.status(429).json({ error: "Too many requests. Try again later." });
     if (req.user!.emailVerified) return void res.status(400).json({ error: "Your email is already verified." });
     const { code, sent } = await sendCode(req.user!);
@@ -129,6 +142,7 @@ export function accountsRouter({ store, emailer, vault }: AccountsOptions): Rout
     const ok = await verifyPassword(password, found?.hash ?? "scrypt$16384$00$00");
     if (!found || !ok) return void res.status(401).json({ error: "Wrong email/username or password." });
 
+    if (hostedTestMode) store.markEmailVerified(found.id);
     const token = randomToken();
     store.createSession(found.id, token);
     loginLimit.reset(ip(req));

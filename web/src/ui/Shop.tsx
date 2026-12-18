@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { api } from "../account/api";
 import type { ClientMode, ShopCatalog, WalletState } from "../game/client";
 import { COSMETICS, GEM_PACKS, SLOTS, SLOT_COLLECTIBLE, speedUpCost, type CosmeticMeta } from "../game/cosmetics";
 import { Modal } from "./Modal";
@@ -32,8 +33,21 @@ function Swatch({ item }: { item: CosmeticMeta }) {
 
 export function Shop({ mode, wallet, catalog, busy, initialTab = "items", onBuyGems, onBuyItem, onEquip, onUnequip, onClose }: Props) {
   const [tab, setTab] = useState<Tab>(initialTab);
+  const [hostedTestMode, setHostedTestMode] = useState(false);
   const gems = wallet?.gems ?? 0;
   const owned = new Set(wallet?.owned ?? []);
+
+  useEffect(() => {
+    let active = true;
+    void api.health().then((health) => {
+      if (active) setHostedTestMode(health.hostedTestMode);
+    }).catch((error: unknown) => {
+      console.warn("Could not check hosted-test reward availability:", error);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <Modal
@@ -61,15 +75,17 @@ export function Shop({ mode, wallet, catalog, busy, initialTab = "items", onBuyG
         <>
           <div className="packs">
             {GEM_PACKS.map((p) => (
-              <button key={p.id} className="pack" disabled={busy !== null} onClick={() => onBuyGems(p.id)}>
+              <button key={p.id} className="pack" disabled={busy !== null || hostedTestMode} onClick={() => onBuyGems(p.id)}>
                 {p.tag && <span className="pack-tag">{p.tag}</span>}
                 <span className="pack-gems">💎 {p.gems.toLocaleString()}</span>
-                <span className="pack-price">{busy === `gems:${p.id}` ? "…" : `$${p.usd.toFixed(2)}`}</span>
+                <span className="pack-price">{hostedTestMode ? "Unavailable" : busy === `gems:${p.id}` ? "…" : `$${p.usd.toFixed(2)}`}</span>
               </button>
             ))}
           </div>
           <p className="muted small">
-            {mode === "demo"
+            {hostedTestMode
+              ? "Gem purchases and gem rewards are unavailable in temporary hosted testing. No payment or blockchain transaction is made."
+              : mode === "demo"
               ? "Demo mode: no payment is taken; gems are credited instantly."
               : "You pay by card on a secure checkout page. After payment, the game server mints your gems on-chain. Gems can only be spent in the game: they can't be traded or cashed out."}
           </p>

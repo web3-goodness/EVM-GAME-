@@ -17,6 +17,12 @@ export interface AccountUser {
   colonyUnlocked: boolean;
 }
 
+export interface ServerHealth {
+  hostedTestMode: boolean;
+  gemPurchasesAvailable: boolean;
+  gemRewardsAvailable: boolean;
+}
+
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const setToken = (t: string | null) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
 
@@ -50,6 +56,10 @@ interface AuthResult {
 }
 
 export const api = {
+  health(): Promise<ServerHealth> {
+    return request<ServerHealth>("/api/health", { auth: false });
+  },
+
   async me(): Promise<AccountUser | null> {
     if (!getToken()) return null;
     try {

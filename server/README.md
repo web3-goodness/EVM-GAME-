@@ -70,6 +70,44 @@ npm run dev                 # http://localhost:8787
 Needs Anvil running with the contracts deployed (see ../contracts). The Gems address is read from
 `../web/src/config/deployments/<chainId>.json`, and the minter defaults to Anvil's deployer key on the local chain.
 
+## Temporary Vercel + Render hosted test mode
+
+For a hosted game test without contracts, RPC, email, payments, or blockchain keys, set `NODE_ENV=production` and
+`HOSTED_TEST_MODE=1`. This mode skips all blockchain service initialization and match settlement. Ranked duel points,
+XP and MMR still work; gem rewards and blockchain match rewards are unavailable. Registration and login remain
+password-hashed and session-authenticated, but email ownership is not verified. **This bypass is temporary and is
+not suitable for a public production launch. Disable it and restore the normal email verification configuration
+before opening the game to the public.**
+
+Render settings (root directory `server`): build command `npm install`, start command `npm start`, one instance, and a
+persistent disk mounted at `/var/data`. Set:
+
+```text
+NODE_ENV=production
+HOSTED_TEST_MODE=1
+WALLET_ENCRYPTION_KEY=<64 hex characters>
+DATA_DIR=/var/data
+WEB_URL=https://<your-vercel-domain>
+TRUST_PROXY=1
+```
+
+Generate `WALLET_ENCRYPTION_KEY` once with
+`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` and keep it safe. Render supplies `PORT`.
+Do not set `EMAIL_PROVIDER`, `RESEND_API_KEY`, `EMAIL_FROM`, Stripe variables, `RPC_URL`, contract addresses, or
+blockchain keys. Production configuration rejects email, payment and blockchain settings in this mode. Keep one
+backend instance because live multiplayer matchmaking and sockets are in memory.
+
+Vercel settings (root directory `web`): framework Vite, build command `npm run build`, output directory `dist`.
+Set this public environment variable to the Render service origin:
+
+```text
+VITE_PAYMENT_SERVER=https://<your-render-service>.onrender.com
+```
+
+The frontend reads API requests from `VITE_PAYMENT_SERVER` and derives secure WebSocket URLs from that same origin.
+Do not set `VITE_RPC_URL` for this no-blockchain test deployment. The exact Vercel origin must match the backend's
+`WEB_URL`.
+
 ## Real card payments (Stripe test mode first)
 
 1. Create a Stripe account and copy the **test** secret key to `STRIPE_SECRET_KEY`. Remove `DEV_FAKE_PAYMENTS`.

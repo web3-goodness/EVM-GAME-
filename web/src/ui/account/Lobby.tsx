@@ -142,7 +142,7 @@ export function Lobby({ account, onEnterEmpire }: { account: Account; onEnterEmp
             <h2>Champion Duel</h2>
             <p className="muted">
               Just you and one rival, warrior against warrior in the Royal Castle Arena. Attack, block, parry, slide and jump. Win
-              battle points, gems and XP.
+              battle points and XP. Gem rewards are disabled on temporary hosted test servers.
             </p>
             <button className="primary big" onClick={() => setDuel(true)}>
               Enter the arena <Icon id="duel" size={20} />

@@ -53,6 +53,18 @@ describe("1v1 stakes: who gains and loses what", () => {
     assert.equal(decideStakes(store, R, end([a, b], { matchId: "late", walkover: true, fought: R.minSeconds.war + 1 }))[0].status, "pending");
   });
 
+  it("hosted test mode reports unavailable rewards without creating pending settlements", () => {
+    const { store, a, b } = setup();
+    const stakes = decideStakes(store, R, end([a, b]), 1234, false);
+    assert.equal(stakes[0].status, "none");
+    assert.equal(stakes[0].outcome, "win");
+    assert.equal(stakes[1].status, "none");
+    assert.equal(stakes[1].outcome, "loss");
+    assert.match(stakes[0].note!, /unavailable on this hosted test server/);
+    assert.equal(store.pendingSettlements().length, 0);
+    assert.equal(store.settlement("m1"), undefined);
+  });
+
   it("bought gems are never at stake: a loser only risks gems won in matches", () => {
     const { store, a, b } = setup();
     const [, l] = decideStakes(store, R, end([a, b]));

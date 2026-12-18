@@ -51,7 +51,7 @@ export class WarLiveService {
   private matches = new Set<Match>();
   private byUser = new Map<string, Match>();
 
-  constructor(private opts: { store: Store; now?: () => number; stakes?: { rules: MatchRewardRules; settler?: MatchSettler } }) {}
+  constructor(private opts: { store: Store; now?: () => number; stakes?: { rules: MatchRewardRules; settler?: MatchSettler; enabled?: boolean } }) {}
 
   /** Tells a player (if connected here) that a match of theirs was settled on-chain. */
   notifyUser(userId: string, msg: StakeSettled) {
@@ -249,7 +249,7 @@ export class WarLiveService {
           walkover: res.reason === "surrender",
           fought: m.war.tick / WAR_HZ,
           complete: result !== null,
-        }, this.now())
+        }, this.now(), this.opts.stakes.enabled !== false)
       : undefined;
     m.conn.forEach((c, seat) => {
       this.send(c, { t: "over", result: res, why, ...(stakes ? { stakes: stakes[seat] } : {}) });

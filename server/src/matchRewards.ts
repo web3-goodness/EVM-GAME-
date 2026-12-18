@@ -86,12 +86,18 @@ const DAY = 24 * 60 * 60 * 1000;
 const ZERO: Res3 = [0, 0, 0];
 
 /** Decides, records (once) and returns what each seat stands to gain or lose. Pure server-side: nothing the clients send. */
-export function decideStakes(store: Store, rules: MatchRewardRules, end: MatchEnd, now = Date.now()): [StakeNotice, StakeNotice] {
+export function decideStakes(store: Store, rules: MatchRewardRules, end: MatchEnd, now = Date.now(), enabled = true): [StakeNotice, StakeNotice] {
   const none = (outcome: StakeNotice["outcome"], note: string | null): StakeNotice => ({ status: "none", outcome, resources: ZERO, gems: 0, note });
   if (!end.complete) return [none("draw", "The match didn't finish: no resources change hands."), none("draw", "The match didn't finish: no resources change hands.")];
   if (end.winner === -1) return [none("draw", "A draw: no resources change hands."), none("draw", "A draw: no resources change hands.")];
   const w = end.winner;
   const l = (1 - w) as 0 | 1;
+  if (!enabled) {
+    const note = "Blockchain match rewards are unavailable on this hosted test server.";
+    const notices: [StakeNotice, StakeNotice] = [none("loss", note), none("loss", note)];
+    notices[w] = none("win", note);
+    return notices;
+  }
   const notice: [StakeNotice, StakeNotice] = [none("loss", null), none("loss", null)];
   notice[w] = none("win", null);
   if (end.walkover && end.fought < rules.minSeconds[end.mode]) {

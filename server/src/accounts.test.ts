@@ -157,3 +157,88 @@ describe("accounts HTTP", () => {
     assert.equal(h.chainId, null);
   });
 });
+
+describe("hosted test account mode", () => {
+  const store = new Store(":memory:");
+  let base = "";
+  let close: () => Promise<unknown>;
+  let emailCalls = 0;
+  const emailer: Emailer = {
+    dev: false,
+    async sendVerification() {
+      emailCalls++;
+      throw new Error("email must not be used in hosted test mode");
+    },
+  };
+  const post = (path: string, body: unknown, token?: string) =>
+    fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+
+  before(async () => {
+    const app = createApp({
+      store,
+      emailer,
+      vault: new WalletVault({ WALLET_ENCRYPTION_KEY: "11".repeat(32) }),
+      webUrl: "https://game.example",
+      hostedTestMode: true,
+    });
+    const server = app.listen(0);
+    await new Promise((r) => server.once("listening", r));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    close = () => new Promise((r) => server.close(r));
+  });
+  after(async () => {
+    await close();
+    store.close();
+  });
+
+  it("registers and logs in without sending or exposing OTP codes", async () => {
+    const registered = await (await post("/api/account/register", {
+      email: "hosted@example.test",
+      username: "Hosted",
+      password: "letters1x",
+    })).json();
+    assert.ok(registered.token);
+    assert.equal(registered.user.emailVerified, true);
+    assert.equal(registered.devCode, undefined);
+    assert.equal(registered.emailSent, false);
+    assert.equal(emailCalls, 0);
+
+    const login = await (await post("/api/account/login", {
+      identifier: "hosted",
+      password: "letters1x",
+    })).json();
+    assert.ok(login.token);
+    assert.equal(login.user.emailVerified, true);
+    assert.equal(emailCalls, 0);
+    assert.equal((await post("/api/account/verify", { code: "123456" }, registered.token)).status, 410);
+    assert.equal((await post("/api/account/resend", {}, registered.token)).status, 410);
+  });
+
+  it("upgrades existing unverified accounts on successful hosted-test login", async () => {
+    store.createUser({ email: "legacy@example.test", username: "Legacy", passwordHash: await hashPassword("letters1x") });
+    const response = await post("/api/account/login", { identifier: "legacy@example.test", password: "letters1x" });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).user.emailVerified, true);
+    assert.equal(store.getUserByEmail("legacy@example.test")?.emailVerified, true);
+  });
+
+  it("reports hosted-test capabilities and rejects blockchain services", async () => {
+    const health = await (await fetch(`${base}/api/health`)).json();
+    assert.equal(health.hostedTestMode, true);
+    assert.equal(health.gemPurchasesAvailable, false);
+    assert.equal(health.gemRewardsAvailable, false);
+    assert.equal((await post("/api/checkout", { address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", pack: "sack" })).status, 503);
+    assert.throws(() => createApp({
+      store,
+      emailer,
+      vault: new WalletVault({ WALLET_ENCRYPTION_KEY: "11".repeat(32) }),
+      webUrl: "https://game.example",
+      hostedTestMode: true,
+      minter: { chainId: 1, mint: async () => true, balanceOf: async () => 0n },
+    }), /cannot start with blockchain services or payments enabled/);
+  });
+});

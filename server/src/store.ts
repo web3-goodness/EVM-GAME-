@@ -316,17 +316,17 @@ export class Store {
     return Math.max(0, duel + won - lost);
   }
 
-  createUser(args: { email: string; username: string; passwordHash: string; now?: number }): User {
+  createUser(args: { email: string; username: string; passwordHash: string; emailVerified?: boolean; now?: number }): User {
     const id = newId();
     const email = args.email.trim();
     const username = args.username.trim();
     try {
       this.db
         .prepare(
-          `INSERT INTO users (id, email, email_lower, username, username_lower, password_hash, display_name, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO users (id, email, email_lower, username, username_lower, password_hash, email_verified, display_name, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(id, email, email.toLowerCase(), username, username.toLowerCase(), args.passwordHash, username, args.now ?? Date.now());
+        .run(id, email, email.toLowerCase(), username, username.toLowerCase(), args.passwordHash, args.emailVerified ? 1 : 0, username, args.now ?? Date.now());
     } catch (e) {
       const msg = (e as Error).message;
       if (msg.includes("email_lower")) throw new TakenError("email");
@@ -376,6 +376,11 @@ export class Store {
     this.db.prepare("DELETE FROM email_tokens WHERE user_id = ?").run(userId);
     this.db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?").run(userId);
     return true;
+  }
+
+  markEmailVerified(userId: string) {
+    this.db.prepare("DELETE FROM email_tokens WHERE user_id = ?").run(userId);
+    this.db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?").run(userId);
   }
 
   // -------------------------------------------------------- sessions

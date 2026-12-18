@@ -58,7 +58,7 @@ type Stage =
   | { kind: "fight"; session: DuelSession; sides: DuelSide[]; ranked: boolean; match?: MatchInfo; bot?: PracticePick; label: string }
   | { kind: "result"; result: DuelResult; you: 0 | 1; sides: DuelSide[]; ranked: boolean; rewards: DuelRewards | null; bot?: PracticePick; stats?: TrainingStats };
 
-/** Champion Duel: one warrior against one warrior, for battle points, gems and XP. */
+/** Champion Duel: one warrior against one warrior, for battle points, gems and XP when available. */
 export function DuelHub({ me, onExit }: { me: Me; onExit: () => void }) {
   const [stage, setStage] = useState<Stage>({ kind: "setup" });
   const [main, setMain] = useState<WeaponId>(() => {
