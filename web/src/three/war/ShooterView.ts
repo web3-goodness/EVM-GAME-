@@ -393,13 +393,18 @@ export class ShooterView {
       const shoulder = Math.cos(this.look.yaw);
       const shoulderZ = -Math.sin(this.look.yaw);
       const distance = this.look.aim ? 2.25 : 3.8;
-      this.camera.position.set(px - fx * distance + shoulder * 0.52, (me.crouch ? 1.65 : 2.05) - (this.look.aim ? 0.05 : 0), pz - fz * distance + shoulderZ * 0.52);
+      if (this.look.aim) {
+        this.camera.position.set(px + fx * 0.12, me.crouch ? 1.25 : 1.55, pz + fz * 0.12);
+      } else {
+        this.camera.position.set(px - fx * distance + shoulder * 0.52, me.crouch ? 1.65 : 2.05, pz - fz * distance + shoulderZ * 0.52);
+      }
       this.dir.set(Math.sin(this.look.yaw) * Math.cos(this.look.pitch), Math.sin(this.look.pitch), Math.cos(this.look.yaw) * Math.cos(this.look.pitch));
       this.cameraTarget.copy(this.camera.position).addScaledVector(this.dir, 90);
       this.camera.lookAt(this.cameraTarget);
       this.camera.fov = this.look.aim ? (this.camera.aspect < 0.85 ? 48 : 43) : (this.camera.aspect < 0.85 ? 60 : 54);
       this.camera.updateProjectionMatrix();
       this.animateActor(seat, { ...me, x: px, z: pz, yaw: pyaw, pitch: ppitch }, from, Math.max(dt, 0.016));
+      if (this.look.aim) this.models[seat][me.weapon].root.visible = false;
       const other = (1 - seat) as 0 | 1;
       const foe = current.players[other];
       const oldFoe = previous?.players[other] ?? foe;

@@ -22,6 +22,7 @@ export const SHOOTER_REWARDS = {
 };
 const MSG_RATE = 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const VOICE_SIGNAL_MAX_LENGTH = 12_000;
 
 interface Client {
   ws: WebSocket;
@@ -48,6 +49,23 @@ interface Match {
   done: boolean;
 }
 
+function isVoiceSignal(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object") return false;
+  const signal = value as Record<string, unknown>;
+  if (signal.type === "ready" || signal.type === "hangup") return true;
+  if (signal.type === "description" && signal.description && typeof signal.description === "object") {
+    const description = signal.description as Record<string, unknown>;
+    return (
+      (description.type === "offer" || description.type === "answer") &&
+      typeof description.sdp === "string" &&
+      description.sdp.length <= VOICE_SIGNAL_MAX_LENGTH
+    );
+  }
+  if (signal.type !== "candidate" || !signal.candidate || typeof signal.candidate !== "object") return false;
+  const candidate = signal.candidate as Record<string, unknown>;
+  return typeof candidate.candidate === "string" && candidate.candidate.length <= 2048;
+}
+
 export class ShooterLiveService {
   private wss?: WebSocketServer;
   private queue: Client[] = [];
@@ -62,7 +80,7 @@ export class ShooterLiveService {
   }
 
   attach(server: HttpServer, path = "/ws/shooter", allowOrigin?: (origin: string | undefined) => boolean) {
-    const wss = new WebSocketServer({ noServer: true, path, maxPayload: 4096 });
+    const wss = new WebSocketServer({ noServer: true, path, maxPayload: 16_384 });
     this.wss = wss;
     server.on("upgrade", (req, socket, head) => {
       if (!wss.shouldHandle(req)) return;
@@ -166,6 +184,12 @@ export class ShooterLiveService {
         const match = c.match;
         if (!match || match.done || match.conn[c.seat] !== c || !match.ready[c.seat]) return;
         match.game.setInput(c.seat, msg.input);
+        return;
+      }
+      case "voice": {
+        const match = c.match;
+        if (!match || match.done || match.conn[c.seat] !== c) return;
+        if (isVoiceSignal(msg.signal)) this.send(match.conn[1 - c.seat], { t: "voice", signal: msg.signal });
         return;
       }
       case "leave": {

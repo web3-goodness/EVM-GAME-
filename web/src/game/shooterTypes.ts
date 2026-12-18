@@ -37,3 +37,17 @@ export interface ShooterSession {
   leave(): void;
   close(): void;
 }
+
+export type ShooterVoiceSignal =
+  | { type: "ready" }
+  | { type: "hangup" }
+  | { type: "description"; description: { type: "offer" | "answer"; sdp: string } }
+  | {
+      type: "candidate";
+      candidate: {
+        candidate: string;
+        sdpMid?: string | null;
+        sdpMLineIndex?: number | null;
+        usernameFragment?: string | null;
+      };
+    };

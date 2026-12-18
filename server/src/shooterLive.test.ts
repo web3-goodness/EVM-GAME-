@@ -192,6 +192,8 @@ describe("Modern Warfare shooter matchmaking service", () => {
       assert.equal(matchA.mapId, "ironclad-yard");
       assert.notEqual(matchA.seat, matchB.seat);
 
+      a.send({ t: "voice", signal: { type: "ready" } });
+      assert.deepEqual((await b.wait("voice")).signal, { type: "ready" });
       a.send({ t: "ready" });
       b.send({ t: "ready" });
       const stateA = await a.wait("state", (message) => {

@@ -11,6 +11,7 @@ import { ShooterClient, type ShooterSession } from "../../game/shooterRemote";
 import { ShooterAudio } from "../../three/war/ShooterAudio";
 import { ShooterView } from "../../three/war/ShooterView";
 import { exitGameplayFullscreen, FullscreenToggle, requestGameplayFullscreen } from "../FullscreenToggle";
+import { ShooterVoiceChat, type ShooterVoiceState } from "../../game/shooterVoice";
 
 export function LiveShooter({ onExit, mode = "online" }: { onExit: () => void; mode?: "online" | "practice" }) {
   const [, redraw] = useState(0);
@@ -56,7 +57,7 @@ export function LiveShooter({ onExit, mode = "online" }: { onExit: () => void; m
           <>
             <p className="muted">
               {mode === "practice"
-                ? "Train against a computer-controlled soldier using the same movement, cover, weapons, and hit simulation. Practice does not change progression."
+                ? "Train against a computer-controlled soldier using the same movement, cover, weapons, and hit simulation. Practice does not change progression. Voice chat is unavailable here; no microphone control is used."
                 : "Real players only. The server validates movement, cover, shots, damage, and match results."}
             </p>
             <div className="shooter-map-grid">
@@ -111,8 +112,14 @@ function ShooterArena({ client, onExit, mode }: { client: ShooterSession; onExit
   const keys = useRef(new Set<string>());
   const stickPointer = useRef<number | null>(null);
   const lookPointer = useRef<{ id: number; x: number; y: number } | null>(null);
+  const touchMove = useRef({ x: 0, y: 0 });
+  const sprintToggle = useRef(false);
+  const voice = useRef<ShooterVoiceChat | null>(null);
   const [stick, setStickVisual] = useState({ x: 0, y: 0 });
+  const [autoRun, setAutoRun] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [voiceState, setVoiceState] = useState<ShooterVoiceState>("off");
+  const [voiceError, setVoiceError] = useState("");
   const [hitAt, setHitAt] = useState(0);
   const [viewError, setViewError] = useState("");
   const match = client.match!;
@@ -147,6 +154,19 @@ function ShooterArena({ client, onExit, mode }: { client: ShooterSession; onExit
   }, [client, match.id]);
 
   useEffect(() => {
+    if (!(client instanceof ShooterClient)) return;
+    const voiceChat = new ShooterVoiceChat(client, match.seat, (state, error) => {
+      setVoiceState(state);
+      setVoiceError(error ?? "");
+    });
+    voice.current = voiceChat;
+    return () => {
+      voiceChat.close();
+      voice.current = null;
+    };
+  }, [client, match.id, match.seat]);
+
+  useEffect(() => {
     if (snapshot) view.current?.setSnapshot(snapshot);
   }, [snapshot]);
 
@@ -166,9 +186,9 @@ function ShooterArena({ client, onExit, mode }: { client: ShooterSession; onExit
     const timer = window.setInterval(() => {
       if (client.state.kind !== "playing") return;
       const held = keys.current;
-      input.current.moveX = (held.has("KeyD") ? 1 : 0) - (held.has("KeyA") ? 1 : 0);
-      input.current.moveY = (held.has("KeyW") ? 1 : 0) - (held.has("KeyS") ? 1 : 0);
-      input.current.sprint = held.has("ShiftLeft") || held.has("ShiftRight");
+      input.current.moveX = touchMove.current.x + (held.has("KeyD") ? 1 : 0) - (held.has("KeyA") ? 1 : 0);
+      input.current.moveY = touchMove.current.y + (held.has("KeyW") ? 1 : 0) - (held.has("KeyS") ? 1 : 0);
+      input.current.sprint = sprintToggle.current || held.has("ShiftLeft") || held.has("ShiftRight");
       view.current?.setLook(input.current.yaw, input.current.pitch, input.current.aim);
       client.input(input.current);
     }, 50);
@@ -207,9 +227,12 @@ function ShooterArena({ client, onExit, mode }: { client: ShooterSession; onExit
       keys.current.clear();
       input.current.fire = false;
       input.current.aim = false;
-      input.current.sprint = false;
+      input.current.sprint = sprintToggle.current;
       input.current.reload = false;
       input.current.moveX = input.current.moveY = 0;
+      touchMove.current = { x: 0, y: 0 };
+      stickPointer.current = null;
+      setStickVisual({ x: 0, y: 0 });
     };
     window.addEventListener("keydown", keyDown);
     window.addEventListener("keyup", keyUp);
@@ -232,6 +255,26 @@ function ShooterArena({ client, onExit, mode }: { client: ShooterSession; onExit
     unlockAudio();
     input.current[key] = value;
     view.current?.setLook(input.current.yaw, input.current.pitch, input.current.aim);
+  };
+  const toggleAutoRun = () => {
+    sprintToggle.current = !sprintToggle.current;
+    input.current.sprint = sprintToggle.current;
+    setAutoRun(sprintToggle.current);
+    unlockAudio();
+  };
+  const toggleVoice = async () => {
+    if (voiceState !== "off") {
+      voice.current?.disable();
+      setVoiceError("");
+      return;
+    }
+    try {
+      setVoiceError("");
+      await voice.current?.enable();
+    } catch (error) {
+      setVoiceError(error instanceof Error ? error.message : String(error));
+      setVoiceState("off");
+    }
   };
   const switchWeapon = () => {
     unlockAudio();
@@ -266,6 +309,7 @@ function ShooterArena({ client, onExit, mode }: { client: ShooterSession; onExit
     const scale = magnitude > 1 ? 1 / magnitude : 1;
     input.current.moveX = dx * scale;
     input.current.moveY = -dy * scale;
+    touchMove.current = { x: input.current.moveX, y: input.current.moveY };
     setStickVisual({ x: input.current.moveX, y: input.current.moveY });
   };
 
@@ -322,6 +366,17 @@ function ShooterArena({ client, onExit, mode }: { client: ShooterSession; onExit
           </div>
         </div>
         <div className="shooter-tools">
+          {mode === "online" && (
+            <button
+              className={`shooter-tool mic ${voiceState !== "off" ? "active" : ""}`}
+              onClick={() => void toggleVoice()}
+              aria-label={voiceState === "off" ? "Turn microphone on" : "Turn microphone off"}
+              aria-pressed={voiceState !== "off"}
+              title={voiceError || (voiceState === "on" ? "Voice chat on" : voiceState === "connecting" ? "Connecting voice chat" : "Voice chat off")}
+            >
+              {voiceState === "off" ? "MIC" : voiceState === "on" ? "MIC" : "…"}
+            </button>
+          )}
           <button className="shooter-tool" onClick={() => { const m = !muted; setMuted(m); audio.current?.setMuted(m); unlockAudio(); }} aria-label={muted ? "Turn sound on" : "Mute sound"}>
             {muted ? "🔇" : "🔊"}
           </button>
@@ -331,8 +386,11 @@ function ShooterArena({ client, onExit, mode }: { client: ShooterSession; onExit
           <FullscreenToggle className="shooter-tool" />
           <button className="shooter-tool leave" onClick={onExit} aria-label="Leave match">×</button>
         </div>
-        <div className="shooter-crosshair"><i /><b /></div>
+        <div className={`shooter-crosshair ${input.current.aim ? "hidden" : ""}`}><i /><b /></div>
+        {input.current.aim && <div className="shooter-ads-sight" aria-label="Aiming down sights"><i /><b /><em /></div>}
         {showHit && <div className="shooter-hitmarker">×</div>}
+        {mode === "online" && voiceError && <div className="shooter-voice-error" role="status">{voiceError}</div>}
+        {mode === "practice" && <div className="shooter-voice-note">Voice chat unavailable in Practice vs Computer</div>}
         <div className="shooter-ammo">
           <span>{activeWeapon}</span>
           <b>{mine?.ammo ?? 30}<small> / {mine?.reserve ?? 120}</small></b>
@@ -356,19 +414,33 @@ function ShooterArena({ client, onExit, mode }: { client: ShooterSession; onExit
           setMovement(event);
         }}
         onPointerMove={(event) => stickPointer.current === event.pointerId && setMovement(event)}
-        onPointerUp={() => { stickPointer.current = null; input.current.moveX = input.current.moveY = 0; setStickVisual({ x: 0, y: 0 }); }}
-        onPointerCancel={() => { stickPointer.current = null; input.current.moveX = input.current.moveY = 0; setStickVisual({ x: 0, y: 0 }); }}
+        onPointerUp={() => { stickPointer.current = null; touchMove.current = { x: 0, y: 0 }; input.current.moveX = input.current.moveY = 0; setStickVisual({ x: 0, y: 0 }); }}
+        onPointerCancel={() => { stickPointer.current = null; touchMove.current = { x: 0, y: 0 }; input.current.moveX = input.current.moveY = 0; setStickVisual({ x: 0, y: 0 }); }}
       >
         <i className="shooter-stick-knob" style={{ transform: `translate(${stick.x * 37}px, ${-stick.y * 37}px)` }} />
       </div>
+      <button
+        className={`shooter-run-toggle ${autoRun ? "active" : ""}`}
+        onClick={(event) => { event.preventDefault(); toggleAutoRun(); }}
+        aria-label={autoRun ? "Turn auto-run off" : "Turn auto-run on"}
+        aria-pressed={autoRun}
+      >
+        RUN
+      </button>
       <div className="shooter-actions">
         <HoldButton className="fire" label="FIRE" onDown={() => setHeld("fire", true)} onUp={() => setHeld("fire", false)} />
         <HoldButton className={`aim ${input.current.aim ? "active" : ""}`} label="AIM" onDown={() => setHeld("aim", true)} onUp={() => setHeld("aim", false)} />
-        <HoldButton className="sprint" label="RUN" onDown={() => setHeld("sprint", true)} onUp={() => setHeld("sprint", false)} />
         <button className={`shooter-touch-button crouch ${input.current.crouch ? "active" : ""}`} onPointerDown={(event) => { event.preventDefault(); toggleCrouch(); }}>
           {input.current.crouch ? "STAND" : "CROUCH"}
         </button>
-        <button className="shooter-touch-button reload" onPointerDown={(event) => { event.preventDefault(); setHeld("reload", true); }} onPointerUp={() => setHeld("reload", false)} onPointerCancel={() => setHeld("reload", false)}>
+        <button
+          className="shooter-touch-button reload"
+          onClick={(event) => {
+            event.preventDefault();
+            setHeld("reload", true);
+            window.setTimeout(() => setHeld("reload", false), 150);
+          }}
+        >
           RELOAD
         </button>
         <button className="shooter-touch-button swap" onPointerDown={(event) => { event.preventDefault(); switchWeapon(); }}>

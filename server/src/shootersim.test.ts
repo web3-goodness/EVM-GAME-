@@ -50,6 +50,31 @@ describe("Modern Warfare shooter simulation", () => {
     });
   });
 
+  it("moves in every joystick direction, including diagonals", () => {
+    const directions = [
+      { moveX: -1, moveY: 0, dx: -1, dz: 0 },
+      { moveX: 1, moveY: 0, dx: 1, dz: 0 },
+      { moveX: 0, moveY: -1, dx: 0, dz: -1 },
+      { moveX: 0, moveY: 1, dx: 0, dz: 1 },
+      { moveX: -1, moveY: -1, dx: -1, dz: -1 },
+      { moveX: 1, moveY: -1, dx: 1, dz: -1 },
+      { moveX: -1, moveY: 1, dx: -1, dz: 1 },
+      { moveX: 1, moveY: 1, dx: 1, dz: 1 },
+    ];
+    for (const direction of directions) {
+      const match = new ShooterMatch("dustline", 74);
+      match.start();
+      const player = match.players[0];
+      player.x = -32;
+      player.z = 0;
+      player.yaw = 0;
+      match.setInput(0, { ...direction, yaw: 0 });
+      for (let i = 0; i < 20; i++) match.tickOnce();
+      assert.equal(Math.sign(player.x + 32), direction.dx, `moveX ${direction.moveX}, moveY ${direction.moveY} x`);
+      assert.equal(Math.sign(player.z), direction.dz, `moveX ${direction.moveX}, moveY ${direction.moveY} z`);
+    }
+  });
+
   it("applies server-calculated hits, headshot damage, and a match-winning kill", () => {
     const match = new ShooterMatch("frontline", 4);
     match.start();
@@ -166,6 +191,27 @@ describe("Modern Warfare shooter simulation", () => {
     for (let i = 0; i < SHOOTER_WEAPONS[1].reload + 1; i++) dmrReload.tickOnce();
     assert.equal(dmrReload.players[0].ammo, SHOOTER_WEAPONS[1].magazine);
     assert.equal(dmrReload.players[0].reserve, SHOOTER_WEAPONS[1].reserve - 1);
+  });
+
+  it("automatically reloads the selected weapon after its last round", () => {
+    const match = new ShooterMatch("dustline", 73);
+    match.start();
+    const player = match.players[0];
+    player.weapon = 1;
+    player.ammo = 1;
+    player.reserve = 7;
+    match.setInput(0, { weapon: 1, yaw: Math.PI / 2, fire: true });
+
+    match.tickOnce();
+    assert.equal(player.ammo, 0);
+    match.setInput(0, { weapon: 1, yaw: Math.PI / 2 });
+    const reloadStart = match.tickOnce();
+    assert.equal(player.reloadTicks, SHOOTER_WEAPONS[1].reload);
+    assert.ok(reloadStart.events.some((event) => event.type === "reload" && event.weapon === 1));
+
+    for (let i = 0; i < SHOOTER_WEAPONS[1].reload; i++) match.tickOnce();
+    assert.equal(player.ammo, 7);
+    assert.equal(player.reserve, 0);
   });
 
   it("slides along cover, reloads from reserve, and respawns after a kill", () => {

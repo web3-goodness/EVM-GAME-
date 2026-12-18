@@ -423,7 +423,7 @@ export class ShooterMatch {
           this.clips[seat][p.weapon] = p.ammo;
           this.reserves[seat][p.weapon] = p.reserve;
         }
-      } else if (input.reload && p.ammo < SHOOTER_WEAPONS[p.weapon].magazine && p.reserve > 0) {
+      } else if ((input.reload || p.ammo === 0) && p.ammo < SHOOTER_WEAPONS[p.weapon].magazine && p.reserve > 0) {
         p.reloadTicks = SHOOTER_WEAPONS[p.weapon].reload;
         this.events.push({ type: "reload", player: seat, weapon: p.weapon });
       }

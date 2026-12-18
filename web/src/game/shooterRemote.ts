@@ -1,6 +1,6 @@
 import { getToken, SERVER } from "../account/api";
 import type { ShooterInput, ShooterMapId, ShooterSnapshot } from "./shooter";
-import type { ShooterClientState, ShooterMatchInfo, ShooterSession } from "./shooterTypes";
+import type { ShooterClientState, ShooterMatchInfo, ShooterSession, ShooterVoiceSignal } from "./shooterTypes";
 export type { ShooterClientState, ShooterMatchInfo, ShooterSession } from "./shooterTypes";
 
 export class ShooterClient implements ShooterSession {
@@ -15,6 +15,7 @@ export class ShooterClient implements ShooterSession {
   private wantQueue = false;
   private selectedMap: ShooterMapId = "frontline";
   private retries = 0;
+  private voiceListeners = new Set<(signal: ShooterVoiceSignal) => void>();
 
   constructor(private onChange: () => void) {}
 
@@ -109,6 +110,11 @@ export class ShooterClient implements ShooterSession {
           : Date.now() + (typeof msg.graceMs === "number" ? msg.graceMs : 0);
         this.onChange();
         return;
+      case "voice":
+        if (isShooterVoiceSignal(msg.signal)) {
+          for (const listener of this.voiceListeners) listener(msg.signal);
+        }
+        return;
       case "over": {
         if (msg.snapshot) this.snapshot = msg.snapshot as ShooterSnapshot;
         const winner = this.snapshot?.result?.winner ?? -1;
@@ -158,6 +164,15 @@ export class ShooterClient implements ShooterSession {
     this.send({ t: "input", input });
   }
 
+  sendVoiceSignal(signal: ShooterVoiceSignal) {
+    this.send({ t: "voice", signal });
+  }
+
+  onVoiceSignal(listener: (signal: ShooterVoiceSignal) => void) {
+    this.voiceListeners.add(listener);
+    return () => this.voiceListeners.delete(listener);
+  }
+
   cancel() {
     this.wantQueue = false;
     this.send({ t: "cancel" });
@@ -172,8 +187,22 @@ export class ShooterClient implements ShooterSession {
   close() {
     this.closed = true;
     this.generation++;
+    this.voiceListeners.clear();
     const ws = this.ws;
     this.ws = null;
     ws?.close();
   }
+}
+
+function isShooterVoiceSignal(value: unknown): value is ShooterVoiceSignal {
+  if (!value || typeof value !== "object") return false;
+  const signal = value as Record<string, unknown>;
+  if (signal.type === "ready" || signal.type === "hangup") return true;
+  if (signal.type === "description" && signal.description && typeof signal.description === "object") {
+    const description = signal.description as Record<string, unknown>;
+    return (description.type === "offer" || description.type === "answer") && typeof description.sdp === "string";
+  }
+  if (signal.type !== "candidate" || !signal.candidate || typeof signal.candidate !== "object") return false;
+  const candidate = signal.candidate as Record<string, unknown>;
+  return typeof candidate.candidate === "string";
 }
