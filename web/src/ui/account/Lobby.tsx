@@ -3,12 +3,13 @@ import type { Account } from "../../account/useAccount";
 import { Icon } from "../Icon";
 import { Crest, CREST_FIELD } from "./Crest";
 import { IntroWar } from "./IntroWar";
+import { requestGameplayFullscreen } from "../FullscreenToggle";
 
 // The duel brings in the 3D engine; load it only when the player opens it.
 const DuelHub = lazy(() => import("../duel/DuelHub").then((m) => ({ default: m.DuelHub })));
 // Modern Warfare: the full 3D battlefield (rifle squads, anti-armour teams, tanks, artillery, two bases, computer commander).
 const WarPractice = lazy(() => import("../war/WarPractice").then((m) => ({ default: m.WarPractice })));
-const LiveWar = lazy(() => import("../war/LiveWar").then((m) => ({ default: m.LiveWar })));
+const LiveShooter = lazy(() => import("../war/LiveShooter").then((m) => ({ default: m.LiveShooter })));
 
 /** The hub a player sees after onboarding: profile, record, and the gate to the colony game. */
 export function Lobby({ account, onEnterEmpire }: { account: Account; onEnterEmpire: () => void }) {
@@ -42,7 +43,7 @@ export function Lobby({ account, onEnterEmpire }: { account: Account; onEnterEmp
   if (livePlay) {
     return (
       <Suspense fallback={<div className="center-screen title-bg muted">Connecting…</div>}>
-        <LiveWar onExit={() => setLivePlay(false)} />
+        <LiveShooter onExit={() => setLivePlay(false)} />
       </Suspense>
     );
   }
@@ -126,14 +127,19 @@ export function Lobby({ account, onEnterEmpire }: { account: Account; onEnterEmp
             <div className="action-ribbon gold">Live 1v1</div>
             <h2>Modern Warfare</h2>
             <p className="muted">
-              Rifle squads, anti-armour teams, tanks and artillery. Take the capture points and destroy the enemy HQ. PLAY matches you
-              with another real commander.
+              A server-run tactical gunfight between two real players. Aim, move, reload, and fight across three distinct maps.
             </p>
-            <button className="primary big play-btn" onClick={() => setLivePlay(true)}>
+            <button className="primary big play-btn" onClick={() => { void requestGameplayFullscreen(); setLivePlay(true); }}>
               ▶ PLAY
             </button>
-            <button className="ghost wide" onClick={() => setModern(true)}>
-              Practice vs computer
+          </div>
+
+          <div className="action-card classic-war-card">
+            <div className="action-ribbon">Classic practice</div>
+            <h2>Command Practice</h2>
+            <p className="muted">The original army-command battlefield remains available here as a separate practice mode.</p>
+            <button className="ghost wide" onClick={() => { void requestGameplayFullscreen(); setModern(true); }}>
+              Play classic practice
             </button>
           </div>
 
@@ -144,7 +150,7 @@ export function Lobby({ account, onEnterEmpire }: { account: Account; onEnterEmp
               Just you and one rival, warrior against warrior in the Royal Castle Arena. Attack, block, parry, slide and jump. Win
               battle points and XP. Gem rewards are disabled on temporary hosted test servers.
             </p>
-            <button className="primary big" onClick={() => setDuel(true)}>
+            <button className="primary big" onClick={() => { void requestGameplayFullscreen(); setDuel(true); }}>
               Enter the arena <Icon id="duel" size={20} />
             </button>
           </div>

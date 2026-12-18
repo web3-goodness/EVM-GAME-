@@ -7,6 +7,7 @@
 // wheel to zoom, drag with the right or middle button to pan, Space to pause.
 
 import { Spoils } from "../Spoils";
+import { FullscreenToggle } from "../FullscreenToggle";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BASE_INCOME, POINT_INCOME, FIELD_X, FIELD_Z, FORESTS, HOUSES, KINDS, LIMITS, MATCH_TICKS, STRUCTS, UNIT_KINDS, WAR_HZ, type Ent, type OrderSpec, type Squad, type StructKind, type UnitKind, type War,
@@ -744,6 +745,7 @@ export function WarPractice({
           onContextMenu={(e) => e.preventDefault()}
         />
       )}
+      <FullscreenToggle className="war-fullscreen" />
       <div className="war-top">
         <div className="war-hq blue">
           <b>Your HQ</b>

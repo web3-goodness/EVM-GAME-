@@ -16,7 +16,7 @@ import { FORE, SHIN, THIGH, UPPER, hand, outfitMats, type Limb } from "../duel/o
 import { extrude, lathe, mats as duelMats, mesh } from "../duel/parts";
 import { plain } from "../kit";
 
-export type TrooperKind = "rifle" | "at";
+export type TrooperKind = "rifle" | "marksman" | "at";
 
 const HIP_H = 0.98;
 /** detail of round parts: 1 for the close-up model, lower while building the light distant figures */
@@ -169,6 +169,30 @@ function rifleModel(m: TroopMats): { group: THREE.Group; pts: GunPoints } {
   g.add(mesh(new THREE.CircleGeometry(0.016, SEG(12)), m.lens, { x: 0, y: 0.118, z: 0.126 }));
   box(0.03, 0.05, 0.03, m.polymer, 0, 0.0, 0.3); // vertical grip
   return { group: g, pts: { support: new THREE.Vector3(0, -0.02, 0.3), well: new THREE.Vector3(0, -0.05, 0.11), muzzle: new THREE.Vector3(0, 0.046, 0.65) } };
+}
+
+function marksmanModel(m: TroopMats): { group: THREE.Group; pts: GunPoints } {
+  const g = new THREE.Group();
+  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, rx = 0) =>
+    g.add(mesh(new THREE.BoxGeometry(w, h, d), mat, { x, y, z, rx }));
+  const cyl = (r: number, len: number, mat: THREE.Material, x: number, y: number, z: number, seg = 12) =>
+    g.add(mesh(new THREE.CylinderGeometry(r, r, len, SEG(seg)), mat, { x, y, z, rx: Math.PI / 2 }));
+  box(0.052, 0.07, 0.34, m.metal, 0, 0.045, 0.06);
+  box(0.06, 0.052, 0.34, m.polymer, 0, 0.05, 0.39);
+  box(0.022, 0.012, 0.71, m.metal, 0, 0.09, 0.27);
+  cyl(0.009, 0.33, m.metal, 0, 0.046, 0.72);
+  cyl(0.015, 0.06, m.metal, 0, 0.046, 0.91);
+  box(0.038, 0.17, 0.075, m.polymer, 0, -0.05, 0.08, 0.16);
+  box(0.032, 0.1, 0.045, m.polymer, 0, -0.035, -0.025, -0.32);
+  box(0.044, 0.072, 0.25, m.polymer, 0, 0.03, -0.21);
+  box(0.046, 0.07, 0.04, m.pad, 0, 0.025, -0.34);
+  cyl(0.025, 0.2, m.metal, 0, 0.145, 0.18);
+  cyl(0.018, 0.06, m.polymer, 0, 0.145, 0.18);
+  g.add(mesh(new THREE.CircleGeometry(0.016, SEG(12)), m.lens, { x: 0, y: 0.145, z: 0.286 }));
+  box(0.028, 0.045, 0.04, m.polymer, 0, 0.0, 0.39);
+  box(0.018, 0.1, 0.12, m.metal, -0.055, -0.01, 0.45, -0.15);
+  box(0.018, 0.1, 0.12, m.metal, 0.055, -0.01, 0.45, -0.15);
+  return { group: g, pts: { support: new THREE.Vector3(0, -0.02, 0.4), well: new THREE.Vector3(0, -0.06, 0.08), muzzle: new THREE.Vector3(0, 0.046, 0.94) } };
 }
 
 function launcherModel(m: TroopMats): { group: THREE.Group; pts: GunPoints } {
@@ -482,7 +506,7 @@ export function trooperTemplate(side: 0 | 1, kind: TrooperKind, variant: number,
   }
   // the weapon, carried from the chest (the hands reach for it)
   const gun = joint("gun", chest);
-  const w = kind === "at" ? launcherModel(m) : rifleModel(m);
+  const w = kind === "at" ? launcherModel(m) : kind === "marksman" ? marksmanModel(m) : rifleModel(m);
   gun.add(w.group);
   t = bake(root, J, w.pts);
   templates.set(key, t);
@@ -500,6 +524,7 @@ export interface TrooperState {
   speed: number;
   /** where the weapon points, relative to where the body faces (radians, + to its left) */
   aim: number;
+  aiming?: boolean;
   /** kneeling (in cover, or pinned down) */
   crouch: boolean;
   /** 0..1 through a reload, or -1 */
@@ -616,6 +641,7 @@ export class Trooper {
     const run = this.runK;
     const cr = this.crouchK;
     const at = this.kind === "at";
+    const marksman = this.kind === "marksman";
 
     // ---- legs: stride matched to speed, so the feet don't skate
     const stride = 1.25 + run * 0.6;
@@ -657,6 +683,10 @@ export class Trooper {
       gun.position.set(-0.075 + ready * 0.02, 0.205 - ready * 0.2, 0.31 - ready * 0.05);
       gun.rotation.set(ready * 0.62 - 0.05, ready * 0.42 + 0.06, 0);
     }
+    if (s.aiming && !at) {
+      B.spine.rotation.x -= 0.035;
+      gun.position.y += 0.035;
+    }
     if (s.reload >= 0 && s.alive && !at) {
       // tilt the rifle, swap the magazine
       gun.rotation.z = -0.55;
@@ -664,8 +694,8 @@ export class Trooper {
       gun.position.y -= 0.04;
     }
     gun.position.z -= this.kick * (at ? 0.06 : 0.035);
-    gun.rotation.x -= this.kick * (at ? 0.1 : 0.07);
-    B.chest.rotation.x -= this.kick * 0.04;
+    gun.rotation.x -= this.kick * (at ? 0.1 : marksman ? 0.12 : 0.07);
+    B.chest.rotation.x -= this.kick * (marksman ? 0.06 : 0.04);
 
     // ---- hit: a jolt back that eases out
     const hit = s.alive ? Math.max(0, 1 - s.hitAge / 0.35) : 0;
@@ -743,7 +773,7 @@ export function hasTrooperTemplate(side: 0 | 1, kind: TrooperKind, variant: numb
 }
 
 /** how many faces each kind of soldier comes in, per side */
-export const TROOPER_VARIANTS: Record<TrooperKind, number> = { rifle: 3, at: 2 };
+export const TROOPER_VARIANTS: Record<TrooperKind, number> = { rifle: 3, marksman: 1, at: 2 };
 
 /**
  * Build the soldier models ahead of need, one at a time when the page is idle, so nothing stalls a frame later.
@@ -751,7 +781,7 @@ export const TROOPER_VARIANTS: Record<TrooperKind, number> = { rifle: 3, at: 2 }
  */
 export function prewarmTroopers(delayMs = 1200, onDone?: () => void): () => void {
   const todo: [0 | 1, TrooperKind, number][] = [];
-  for (const kind of ["rifle", "at"] as TrooperKind[])
+  for (const kind of ["rifle", "marksman", "at"] as TrooperKind[])
     for (let v = 0; v < TROOPER_VARIANTS[kind]; v++) for (const side of [0, 1] as const) if (!hasTrooperTemplate(side, kind, v)) todo.push([side, kind, v]);
   let stop = false;
   let handle = 0;

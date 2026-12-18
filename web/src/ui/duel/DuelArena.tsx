@@ -10,6 +10,7 @@ import { defaultQualityLevel, quality, saveQualityLevel, type QualityLevel } fro
 import { crestColor, crestPath, Crest } from "../account/Crest";
 import { Icon } from "../Icon";
 import type { IconId } from "../icons";
+import { FullscreenToggle } from "../FullscreenToggle";
 
 export interface DuelSide {
   name: string;
@@ -266,6 +267,7 @@ export function DuelArena({
       <EnemyTags store={store} sides={sides} many={many} />
 
       <div className="duel-tools">
+        <FullscreenToggle />
         {canPause && (
           <button className={`cb-tool duel-pause-btn ${paused ? "on" : ""}`} title={paused ? "Resume (P)" : "Pause (P)"} aria-label={paused ? "Resume" : "Pause"} onClick={() => setPaused(!paused)}>
             {paused ? "▶" : "⏸"}

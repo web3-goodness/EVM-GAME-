@@ -113,6 +113,12 @@ export function createApp({ minter, store, emailer, vault, relay, webUrl, webOri
     app.get("/api/duel/leaderboard", (_req, res) => {
       res.json({ leaders: store.duelLeaderboard(20) });
     });
+    app.get("/api/shooter/profile", requireAuth(store), (req: Request, res: Response) => {
+      res.json({
+        profile: store.shooterProfile(req.user!.id),
+        matches: store.shooterMatchHistory(req.user!.id),
+      });
+    });
   }
 
   app.get("/api/packs", (_req, res) => {

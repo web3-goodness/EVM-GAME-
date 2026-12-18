@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { newId } from "./auth.ts";
+import type { ShooterMapId, ShooterResult } from "../../web/src/game/shooter.ts";
 
 export interface User {
   id: string;
@@ -112,6 +113,47 @@ export interface DuelRewardRecord {
   mmr?: number;
 }
 
+export interface ShooterProfile {
+  points: number;
+  xp: number;
+  level: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  games: number;
+}
+
+export interface ShooterRating {
+  mmr: number;
+  peak: number;
+  games: number;
+  streak: number;
+}
+
+export interface ShooterMatchRecord {
+  id: string;
+  a: string;
+  b: string;
+  winner: string | null;
+  reason: ShooterResult["reason"];
+  mapId: ShooterMapId;
+  killsA: number;
+  killsB: number;
+  ticks: number;
+  startedAt: number;
+  endedAt: number;
+}
+
+export interface ShooterRewardRecord {
+  userId: string;
+  outcome: DuelOutcome;
+  points: number;
+  xp: number;
+  note: string | null;
+  /** Hidden rating after this match. */
+  mmr?: number;
+}
+
 export class TakenError extends Error {
   constructor(public readonly field: "email" | "username") {
     super(`${field} already in use`);
@@ -177,6 +219,43 @@ CREATE TABLE IF NOT EXISTS duel_rewards (
   xp INTEGER NOT NULL,
   gems INTEGER NOT NULL,
   gem_status TEXT NOT NULL,
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (match_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS shooter_profiles (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  points INTEGER NOT NULL DEFAULT 0,
+  xp INTEGER NOT NULL DEFAULT 0,
+  wins INTEGER NOT NULL DEFAULT 0,
+  losses INTEGER NOT NULL DEFAULT 0,
+  draws INTEGER NOT NULL DEFAULT 0,
+  mmr REAL NOT NULL DEFAULT 1000,
+  peak REAL NOT NULL DEFAULT 1000,
+  games INTEGER NOT NULL DEFAULT 0,
+  streak INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS shooter_matches (
+  id TEXT PRIMARY KEY,
+  a_user TEXT NOT NULL REFERENCES users(id),
+  b_user TEXT NOT NULL REFERENCES users(id),
+  winner TEXT REFERENCES users(id),
+  reason TEXT NOT NULL,
+  map_id TEXT NOT NULL,
+  kills_a INTEGER NOT NULL,
+  kills_b INTEGER NOT NULL,
+  ticks INTEGER NOT NULL,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS shooter_matches_ended ON shooter_matches(ended_at);
+CREATE TABLE IF NOT EXISTS shooter_rewards (
+  match_id TEXT NOT NULL REFERENCES shooter_matches(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  outcome TEXT NOT NULL,
+  points INTEGER NOT NULL,
+  xp INTEGER NOT NULL,
+  mmr REAL,
   note TEXT,
   created_at INTEGER NOT NULL,
   PRIMARY KEY (match_id, user_id)
@@ -555,6 +634,145 @@ export class Store {
          JOIN users u ON u.id = p.user_id ORDER BY p.points DESC, p.wins DESC LIMIT ?`,
       )
       .all(limit) as never;
+  }
+
+  shooterProfile(userId: string): ShooterProfile {
+    const r = this.db.prepare("SELECT points, xp, wins, losses, draws, games FROM shooter_profiles WHERE user_id = ?").get(userId) as
+      | { points: number; xp: number; wins: number; losses: number; draws: number; games: number }
+      | undefined;
+    const p = r ?? { points: 0, xp: 0, wins: 0, losses: 0, draws: 0, games: 0 };
+    return { ...p, level: levelOfXp(p.xp) };
+  }
+
+  shooterRating(userId: string): ShooterRating {
+    const r = this.db.prepare("SELECT mmr, peak, games, streak FROM shooter_profiles WHERE user_id = ?").get(userId) as ShooterRating | undefined;
+    return r ?? { mmr: 1000, peak: 1000, games: 0, streak: 0 };
+  }
+
+  shooterPairCountSince(a: string, b: string, since: number): number {
+    const r = this.db
+      .prepare("SELECT COUNT(*) AS n FROM shooter_matches WHERE ended_at >= ? AND ((a_user = ? AND b_user = ?) OR (a_user = ? AND b_user = ?))")
+      .get(since, a, b, b, a) as { n: number };
+    return r.n;
+  }
+
+  /** Stores a server-decided shooter result and both progression awards atomically, once per match. */
+  recordShooterMatch(m: ShooterMatchRecord, rewards: ShooterRewardRecord[]): boolean {
+    if (!m.id || m.a === m.b || (m.winner !== null && m.winner !== m.a && m.winner !== m.b))
+      throw new Error("Invalid shooter match participants or winner.");
+    if (
+      m.reason === "cancelled" ||
+      !m.mapId ||
+      !Number.isInteger(m.killsA) ||
+      !Number.isInteger(m.killsB) ||
+      m.killsA < 0 ||
+      m.killsB < 0 ||
+      !Number.isInteger(m.ticks) ||
+      m.ticks < 0 ||
+      !Number.isFinite(m.startedAt) ||
+      !Number.isFinite(m.endedAt) ||
+      m.endedAt < m.startedAt
+    )
+      throw new Error("Invalid completed shooter match.");
+    if ((m.reason === "surrender" || m.reason === "disconnect") && m.winner === null)
+      throw new Error("A forfeit or disconnect must have a server-decided winner.");
+    if (m.reason === "score" || m.reason === "time") {
+      const expectedWinner = m.killsA === m.killsB ? null : m.killsA > m.killsB ? m.a : m.b;
+      if (m.winner !== expectedWinner) throw new Error("Shooter winner does not match the final server score.");
+    }
+    if (rewards.length !== 2 || new Set(rewards.map((r) => r.userId)).size !== 2)
+      throw new Error("A shooter result must contain one reward per player.");
+    for (const reward of rewards) {
+      const expected = m.winner === null ? "draw" : m.winner === reward.userId ? "win" : "loss";
+      if (![m.a, m.b].includes(reward.userId) || reward.outcome !== expected || !Number.isInteger(reward.points) || !Number.isInteger(reward.xp) || reward.xp < 0)
+        throw new Error("Invalid shooter match reward.");
+      if (reward.mmr !== undefined && !Number.isFinite(reward.mmr)) throw new Error("Invalid shooter rating.");
+    }
+
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (this.db.prepare("SELECT 1 FROM shooter_matches WHERE id = ?").get(m.id)) {
+        this.db.exec("ROLLBACK");
+        return false;
+      }
+      this.db
+        .prepare(
+          "INSERT INTO shooter_matches (id, a_user, b_user, winner, reason, map_id, kills_a, kills_b, ticks, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(m.id, m.a, m.b, m.winner, m.reason, m.mapId, m.killsA, m.killsB, m.ticks, m.startedAt, m.endedAt);
+      for (const reward of rewards) {
+        this.db
+          .prepare("INSERT INTO shooter_rewards (match_id, user_id, outcome, points, xp, mmr, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+          .run(m.id, reward.userId, reward.outcome, reward.points, reward.xp, reward.mmr ?? null, reward.note, m.endedAt);
+        this.db.prepare("INSERT OR IGNORE INTO shooter_profiles (user_id) VALUES (?)").run(reward.userId);
+        this.db
+          .prepare(
+            `UPDATE shooter_profiles SET points = MAX(0, points + ?), xp = xp + ?,
+             wins = wins + ?, losses = losses + ?, draws = draws + ? WHERE user_id = ?`,
+          )
+          .run(
+            reward.points,
+            reward.xp,
+            reward.outcome === "win" ? 1 : 0,
+            reward.outcome === "loss" ? 1 : 0,
+            reward.outcome === "draw" ? 1 : 0,
+            reward.userId,
+          );
+        if (reward.mmr !== undefined) {
+          const step = reward.outcome === "win" ? 1 : reward.outcome === "loss" ? -1 : 0;
+          this.db
+            .prepare(
+              `UPDATE shooter_profiles SET mmr = ?, peak = MAX(peak, ?), games = games + 1,
+               streak = CASE WHEN ? = 0 THEN 0 WHEN ? > 0 THEN (CASE WHEN streak > 0 THEN streak + 1 ELSE 1 END)
+                             ELSE (CASE WHEN streak < 0 THEN streak - 1 ELSE -1 END) END
+               WHERE user_id = ?`,
+            )
+            .run(reward.mmr, reward.mmr, step, step, reward.userId);
+        }
+      }
+      this.db.exec("COMMIT");
+      return true;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  shooterReward(matchId: string, userId: string): ShooterRewardRecord | undefined {
+    const r = this.db
+      .prepare("SELECT user_id, outcome, points, xp, note FROM shooter_rewards WHERE match_id = ? AND user_id = ?")
+      .get(matchId, userId) as
+      | { user_id: string; outcome: DuelOutcome; points: number; xp: number; note: string | null }
+      | undefined;
+    return r && { userId: r.user_id, outcome: r.outcome, points: r.points, xp: r.xp, note: r.note };
+  }
+
+  shooterMatchHistory(userId: string, limit = 20) {
+    const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+    return this.db
+      .prepare(
+        `SELECT m.id, m.map_id AS mapId, m.reason, r.outcome, r.points, r.xp, r.note, m.ended_at AS endedAt,
+                CASE WHEN m.a_user = ? THEN m.kills_a ELSE m.kills_b END AS yourKills,
+                CASE WHEN m.a_user = ? THEN m.kills_b ELSE m.kills_a END AS opponentKills,
+                u.username AS opponent
+         FROM shooter_rewards r
+         JOIN shooter_matches m ON m.id = r.match_id
+         JOIN users u ON u.id = CASE WHEN m.a_user = ? THEN m.b_user ELSE m.a_user END
+         WHERE r.user_id = ? ORDER BY m.ended_at DESC LIMIT ?`,
+      )
+      .all(userId, userId, userId, userId, safeLimit) as {
+      id: string;
+      mapId: ShooterMapId;
+      reason: ShooterResult["reason"];
+      outcome: DuelOutcome;
+      points: number;
+      xp: number;
+      note: string | null;
+      endedAt: number;
+      yourKills: number;
+      opponentKills: number;
+      opponent: string;
+    }[];
   }
 
   /** Records an intro-war result; unlocks colony creation after the first one (win or loss). */

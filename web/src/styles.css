@@ -4094,3 +4094,537 @@ button.war-surrender {
 .duel-menu .set-check input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--gold); }
 .duel-menu .set-row { gap: 10px; font-size: 13px; }
 .duel-menu .duel-settings > .muted.small { margin-top: 4px; }
+
+#root:fullscreen {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #080a0c;
+}
+.duel {
+  height: 100vh;
+  height: 100dvh;
+}
+.duel-top {
+  top: max(12px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+}
+.duel-tools {
+  top: max(86px, calc(env(safe-area-inset-top) + 72px));
+  right: max(12px, env(safe-area-inset-right));
+}
+.duel-actions {
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+}
+.joystick {
+  left: max(26px, env(safe-area-inset-left));
+  bottom: max(26px, env(safe-area-inset-bottom));
+}
+.duel-weapons {
+  right: max(16px, env(safe-area-inset-right));
+}
+.duel-hint {
+  bottom: max(14px, env(safe-area-inset-bottom));
+}
+.war-fullscreen {
+  position: absolute;
+  z-index: 20;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  min-width: 42px;
+  min-height: 42px;
+  border-radius: 10px;
+  color: #f3e6c4;
+  background: rgba(10, 13, 20, 0.88);
+  border: 1px solid var(--border-strong);
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .duel-top {
+    top: max(6px, env(safe-area-inset-top));
+  }
+  .duel-clock {
+    padding: 4px 8px;
+    font-size: 15px;
+  }
+  .duel-tools {
+    top: max(52px, calc(env(safe-area-inset-top) + 44px));
+  }
+  .duel-actions {
+    transform: scale(0.64);
+    transform-origin: bottom right;
+  }
+  .duel-weapon,
+  .duel-weapons {
+    bottom: max(186px, calc(env(safe-area-inset-bottom) + 178px));
+  }
+  .joystick {
+    width: 112px;
+    height: 112px;
+    left: max(12px, env(safe-area-inset-left));
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .joy-knob {
+    width: 48px;
+    height: 48px;
+  }
+  .duel-hint {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ Modern Warfare 1v1 shooter */
+.shooter {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: #111615;
+  color: #f0eee6;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.shooter-host,
+.shooter-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.shooter-look {
+  position: absolute;
+  z-index: 2;
+  left: 38%;
+  right: 0;
+  top: 78px;
+  bottom: 0;
+  touch-action: none;
+}
+.shooter-hud {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  pointer-events: none;
+}
+.shooter-scoreboard {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(10px, env(safe-area-inset-left));
+  right: max(10px, env(safe-area-inset-right));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: clamp(8px, 2vw, 22px);
+  align-items: start;
+  text-shadow: 0 2px 6px #000;
+}
+.shooter-player-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  align-items: center;
+  max-width: 360px;
+  min-width: 0;
+  padding: 8px 11px;
+  border: 1px solid rgba(220, 228, 223, 0.3);
+  border-radius: 10px;
+  background: rgba(8, 12, 12, 0.78);
+  backdrop-filter: blur(7px);
+}
+.shooter-player-card b,
+.shooter-player-card small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.shooter-player-card span {
+  grid-row: span 2;
+  font-size: 23px;
+  font-weight: 800;
+}
+.shooter-player-card i {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.2);
+}
+.shooter-player-card i em {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #6ab76d, #c0dc79);
+  transition: width 0.12s linear;
+}
+.shooter-player-card.enemy {
+  justify-self: end;
+  text-align: right;
+}
+.shooter-player-card.enemy i em {
+  margin-left: auto;
+  background: linear-gradient(90deg, #f3a05c, #cf5146);
+}
+.shooter-match-meta {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 6px 12px;
+  border: 1px solid rgba(220, 228, 223, 0.28);
+  border-radius: 10px;
+  background: rgba(8, 12, 12, 0.78);
+  backdrop-filter: blur(7px);
+}
+.shooter-match-meta strong {
+  font-size: 18px;
+  letter-spacing: 0.08em;
+}
+.shooter-match-meta span {
+  color: #e4c782;
+  font-variant-numeric: tabular-nums;
+}
+.shooter-tools {
+  position: absolute;
+  top: max(76px, calc(env(safe-area-inset-top) + 66px));
+  right: max(10px, env(safe-area-inset-right));
+  display: flex;
+  gap: 7px;
+  pointer-events: auto;
+}
+.shooter-tool {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 11px;
+  color: #f3e6c4;
+  background: rgba(10, 13, 20, 0.88);
+  border: 1px solid rgba(216, 180, 95, 0.42);
+  font-size: 19px;
+}
+.shooter-tool.leave {
+  font-size: 26px;
+  color: #f0a29b;
+}
+.shooter-crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 1px 2px #000);
+}
+.shooter-crosshair::before,
+.shooter-crosshair::after,
+.shooter-crosshair i,
+.shooter-crosshair b {
+  content: "";
+  position: absolute;
+  display: block;
+  background: rgba(255, 250, 231, 0.92);
+  border-radius: 2px;
+}
+.shooter-crosshair::before,
+.shooter-crosshair::after {
+  left: 11px;
+  width: 2px;
+  height: 7px;
+}
+.shooter-crosshair::before { top: 0; }
+.shooter-crosshair::after { bottom: 0; }
+.shooter-crosshair i,
+.shooter-crosshair b {
+  top: 11px;
+  width: 7px;
+  height: 2px;
+}
+.shooter-crosshair i { left: 0; }
+.shooter-crosshair b { right: 0; }
+.shooter-hitmarker {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  color: #fff3cc;
+  font-size: 36px;
+  font-weight: 800;
+  transform: translate(-50%, -55%);
+  text-shadow: 0 1px 5px #000;
+}
+.shooter-ammo {
+  position: absolute;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(215px, calc(env(safe-area-inset-bottom) + 205px));
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 10px;
+  align-items: center;
+  padding: 8px 11px;
+  border: 1px solid rgba(220, 228, 223, 0.26);
+  border-radius: 10px;
+  background: rgba(8, 12, 12, 0.78);
+  text-shadow: 0 2px 5px #000;
+}
+.shooter-ammo span {
+  color: #dfc98d;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+.shooter-ammo b {
+  grid-row: span 2;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.shooter-ammo small { color: #aeb8b3; font-size: 12px; }
+.shooter-ammo button {
+  justify-self: start;
+  padding: 2px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 5px;
+  color: #e8e4d7;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 10px;
+  pointer-events: auto;
+}
+.shooter-disconnect,
+.shooter-loading,
+.shooter-count {
+  position: absolute;
+  left: 50%;
+  top: 35%;
+  transform: translate(-50%, -50%);
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: rgba(8, 12, 12, 0.8);
+  border: 1px solid rgba(216, 180, 95, 0.45);
+  text-shadow: 0 2px 6px #000;
+  white-space: nowrap;
+}
+.shooter-count {
+  top: 43%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #f0d788;
+  font-size: clamp(64px, 16vw, 130px);
+  font-weight: 900;
+}
+.shooter-disconnect {
+  top: 28%;
+  color: #ffc27d;
+}
+.shooter-stick,
+.shooter-actions {
+  display: none;
+}
+.shooter-help {
+  position: absolute;
+  z-index: 6;
+  left: max(12px, env(safe-area-inset-left));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: #d3d9d4;
+  background: rgba(8, 12, 12, 0.72);
+  font-size: 12px;
+  pointer-events: none;
+}
+.shooter-result {
+  position: absolute;
+  z-index: 20;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  background: rgba(5, 8, 8, 0.78);
+  backdrop-filter: blur(8px);
+}
+.shooter-result h1,
+.shooter-result h2,
+.shooter-result p { margin: 0; }
+.shooter-result .screen-title {
+  font-size: clamp(38px, 8vw, 72px);
+}
+.shooter-lobby {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.shooter-lobby-card {
+  width: min(860px, 100%);
+  max-height: none;
+  display: grid;
+  gap: 14px;
+  margin: auto;
+}
+.shooter-lobby-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.shooter-lobby-head .screen-title { margin: 10px 0 0; }
+.shooter-map-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.shooter-map-card {
+  min-height: 134px;
+  display: grid;
+  align-content: end;
+  gap: 7px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(220, 228, 223, 0.24);
+  color: #f0eee6;
+  background: linear-gradient(155deg, rgba(50, 67, 51, 0.94), rgba(11, 17, 15, 0.98));
+  text-align: left;
+}
+.shooter-map-card.theme-industrial {
+  background: linear-gradient(155deg, rgba(76, 91, 91, 0.94), rgba(13, 18, 18, 0.98));
+}
+.shooter-map-card.theme-desert {
+  background: linear-gradient(155deg, rgba(157, 118, 72, 0.94), rgba(34, 24, 16, 0.98));
+}
+.shooter-map-card b { font-size: 18px; }
+.shooter-map-card span { color: #c4c9c1; font-size: 12px; line-height: 1.45; }
+.shooter-map-card.selected {
+  border-color: #e5c573;
+  box-shadow: inset 0 0 0 1px #e5c573, 0 0 20px rgba(229, 197, 115, 0.17);
+}
+.shooter-lobby-card > .link { justify-self: start; }
+@media (pointer: coarse), (max-width: 760px) {
+  .shooter-look { left: 35%; top: 62px; }
+  .shooter-stick {
+    position: absolute;
+    z-index: 8;
+    left: max(16px, env(safe-area-inset-left));
+    bottom: max(16px, env(safe-area-inset-bottom));
+    width: clamp(112px, 21vw, 158px);
+    height: clamp(112px, 21vw, 158px);
+    display: grid;
+    place-items: center;
+    border: 1px solid rgba(232, 214, 159, 0.62);
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(191, 171, 107, 0.16), rgba(8, 13, 13, 0.62) 72%);
+    touch-action: none;
+  }
+  .shooter-stick-knob {
+    width: 42%;
+    height: 42%;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 35%, rgba(245, 224, 167, 0.9), rgba(119, 105, 66, 0.95));
+    box-shadow: 0 5px 16px rgba(0, 0, 0, 0.48);
+    pointer-events: none;
+  }
+  .shooter-actions {
+    position: absolute;
+    z-index: 8;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: min(222px, 43vw);
+    height: 198px;
+    display: block;
+    pointer-events: none;
+  }
+  .shooter-touch-button {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    min-width: 48px;
+    min-height: 44px;
+    padding: 5px;
+    border: 1px solid rgba(228, 205, 143, 0.58);
+    border-radius: 999px;
+    color: #f3e6c4;
+    background: radial-gradient(circle at 45% 35%, rgba(61, 66, 56, 0.96), rgba(8, 12, 11, 0.96));
+    box-shadow: 0 5px 16px rgba(0, 0, 0, 0.45);
+    font-size: 10px;
+    font-weight: 800;
+    touch-action: none;
+    pointer-events: auto;
+  }
+  .shooter-touch-button.fire {
+    right: 0;
+    bottom: 0;
+    width: 82px;
+    height: 82px;
+    border-width: 2px;
+    background: radial-gradient(circle at 45% 35%, #b64735, #42150f);
+  }
+  .shooter-touch-button.aim {
+    right: 92px;
+    bottom: 4px;
+    width: 64px;
+    height: 64px;
+    background: radial-gradient(circle at 45% 35%, #42617a, #111b26);
+  }
+  .shooter-touch-button.aim.active,
+  .shooter-touch-button.crouch.active {
+    border-color: #f1d27b;
+    color: #ffe69c;
+  }
+  .shooter-touch-button.sprint {
+    right: 8px;
+    bottom: 92px;
+    width: 58px;
+    height: 58px;
+    background: radial-gradient(circle at 45% 35%, #477147, #152216);
+  }
+  .shooter-touch-button.crouch {
+    right: 92px;
+    bottom: 83px;
+    width: 64px;
+    height: 44px;
+  }
+  .shooter-touch-button.reload {
+    right: 0;
+    bottom: 158px;
+    width: 68px;
+    height: 40px;
+  }
+  .shooter-touch-button.swap {
+    right: 89px;
+    bottom: 139px;
+    width: 68px;
+    height: 40px;
+  }
+  .shooter-ammo {
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(224px, calc(env(safe-area-inset-bottom) + 212px));
+  }
+  .shooter-help { display: none; }
+}
+@media (max-width: 650px) {
+  .shooter-map-grid { grid-template-columns: 1fr; }
+  .shooter-map-card { min-height: 86px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .shooter-scoreboard { top: max(5px, env(safe-area-inset-top)); }
+  .shooter-player-card { padding: 5px 8px; gap: 2px 5px; }
+  .shooter-match-meta { padding: 4px 9px; }
+  .shooter-tools { top: max(54px, calc(env(safe-area-inset-top) + 46px)); }
+  .shooter-stick {
+    width: 102px;
+    height: 102px;
+    left: max(10px, env(safe-area-inset-left));
+    bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .shooter-actions {
+    transform: scale(0.78);
+    transform-origin: bottom right;
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  .shooter-ammo {
+    bottom: max(174px, calc(env(safe-area-inset-bottom) + 166px));
+  }
+}

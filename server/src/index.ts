@@ -3,6 +3,7 @@ import Stripe from "stripe";
 import { createApp } from "./app.ts";
 import { DuelService } from "./duel.ts";
 import { WarLiveService } from "./warlive.ts";
+import { ShooterLiveService } from "./shooterLive.ts";
 import { createEmailer } from "./email.ts";
 import { createChainMinter, type GemMinter } from "./minter.ts";
 import { createGameRelay, type GameRelay } from "./relay.ts";
@@ -106,3 +107,5 @@ console.log(`Champion duels: /ws/duel`);
 // Modern Warfare live 1v1: two real players matched, the battle run and judged here.
 warService = new WarLiveService({ store, stakes }).attach(http, "/ws/war", allowOrigin);
 console.log(`Modern Warfare live battles: /ws/war`);
+new ShooterLiveService({ store }).attach(http, "/ws/shooter", allowOrigin);
+console.log(`Modern Warfare shooter matches: /ws/shooter`);
