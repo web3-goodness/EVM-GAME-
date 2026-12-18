@@ -317,6 +317,40 @@ export class ShooterMatch {
     this.inputs[seat] = sanitizeShooterInput(input);
   }
 
+  blockingObstacle(seat: 0 | 1): ShooterObstacle | null {
+    const shooter = this.players[seat];
+    const target = this.players[1 - seat];
+    const dx = target.x - shooter.x;
+    const dz = target.z - shooter.z;
+    const distance = Math.max(0.01, Math.hypot(dx, dz));
+    const origin: [number, number, number] = [shooter.x, shooter.crouch ? 1.25 : 1.55, shooter.z];
+    const center: [number, number, number] = [target.x, target.crouch ? 0.9 : 1.05, target.z];
+    const yaw = Math.atan2(dx, dz);
+    const pitch = Math.atan2(center[1] - origin[1], distance);
+    const cp = Math.cos(pitch);
+    const direction: [number, number, number] = [Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp];
+    const torso = raySphere(origin, direction, center, 0.43, distance + 1);
+    let nearest = torso;
+    let blocker: ShooterObstacle | null = null;
+    for (const obstacle of SHOOTER_MAPS[this.mapId].obstacles) {
+      const wall = rayBox(origin, direction, obstacle, distance + 1);
+      if (wall < nearest) {
+        nearest = wall;
+        blocker = obstacle;
+      }
+    }
+    return blocker;
+  }
+
+  canOccupy(x: number, z: number): boolean {
+    const map = SHOOTER_MAPS[this.mapId];
+    return (
+      Math.abs(x) <= map.halfWidth - 0.6 &&
+      Math.abs(z) <= map.halfDepth - 0.6 &&
+      !this.collides(map, x, z)
+    );
+  }
+
   private random() {
     let value = this.randomState;
     value ^= value << 13;

@@ -11,10 +11,9 @@ import { arsenalFor, BOT_STYLES, OPPONENTS, type BotLevel, type BotStyle, type W
 import { LocalDuelSession } from "../game/duelSession";
 import { DuelArena } from "../ui/duel/DuelArena";
 import { DuelHub } from "../ui/duel/DuelHub";
-import { WarPractice } from "../ui/war/WarPractice";
+import { LiveShooter } from "../ui/war/LiveShooter";
 import { ColonyView3D } from "../scene/ColonyView3D";
 import { Building, type LiveColony } from "../game/rules";
-import { WAR_LEVELS, type WarLevel } from "../game/warAI";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChampionStage } from "../three/duel/ChampionStage";
 import { OPPONENT_LOOKS, loadAppearance } from "../three/duel/character";
@@ -38,11 +37,7 @@ export function Preview({ kind }: { kind: string }) {
   }
   if (kind === "duel") return <DuelPreview weapon={(q.get("weapon") as WeaponId) || "sword"} rival={(q.get("rival") as WeaponId) || "axe"} bot={(q.get("bot") as BotLevel) || "medium"} style={BOT_STYLES.find((s) => s === q.get("opp")) ?? null} group={(q.get("opps") ?? "").split(",").filter((x): x is BotStyle => (BOT_STYLES as readonly string[]).includes(x))} />;
   if (kind === "champions") return <ChampionsPreview who={q.get("who") || "all"} face={q.get("face") === "1"} />;
-  if (kind === "war") {
-    // `/?preview=war&level=hard`; `&auto=medium` lets a computer commander play your side too, `&speed=4` fast-forwards
-    const lv = (x: string | null) => ((WAR_LEVELS as string[]).includes(x ?? "") ? (x as WarLevel) : undefined);
-    return <WarPractice level={lv(q.get("level")) ?? "medium"} autopilot={lv(q.get("auto"))} speed={Number(q.get("speed") || 1)} seed={q.get("seed") ? Number(q.get("seed")) : undefined} view={q.get("view") === "map" ? "map" : "3d"} />;
-  }
+  if (kind === "war") return <LiveShooter mode="practice" onExit={() => undefined} />;
   if (kind === "colony") return <ColonyPreview stage={q.get("stage") || "mid"} />;
   if (kind === "trooper") return <TrooperPreview />;
   if (kind === "duelhub") return <DuelHub me={{ name: "Commander Ayo", avatar: "lion" }} onExit={() => undefined} />;

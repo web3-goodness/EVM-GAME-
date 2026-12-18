@@ -2,7 +2,6 @@ import path from "node:path";
 import Stripe from "stripe";
 import { createApp } from "./app.ts";
 import { DuelService } from "./duel.ts";
-import { WarLiveService } from "./warlive.ts";
 import { ShooterLiveService } from "./shooterLive.ts";
 import { createEmailer } from "./email.ts";
 import { createChainMinter, type GemMinter } from "./minter.ts";
@@ -90,10 +89,8 @@ if (!hostedTestMode) {
   }
 }
 let duelService: DuelService | undefined;
-let warService: WarLiveService | undefined;
 const settler = new MatchSettler(store, settlerChain, (userId, msg) => {
   duelService?.notifyUser(userId, msg);
-  warService?.notifyUser(userId, msg);
 });
 // pick up anything left pending by a restart or a chain outage
 setInterval(() => void settler.run(), 30_000).unref();
@@ -104,8 +101,5 @@ const stakes = { rules, settler, enabled: !hostedTestMode };
 const allowOrigin = production ? (o: string | undefined) => Boolean(o && origins.includes(o)) : undefined;
 duelService = new DuelService({ store, minter, gemRewardsEnabled: !hostedTestMode, stakes }).attach(http, "/ws/duel", allowOrigin);
 console.log(`Champion duels: /ws/duel`);
-// Modern Warfare live 1v1: two real players matched, the battle run and judged here.
-warService = new WarLiveService({ store, stakes }).attach(http, "/ws/war", allowOrigin);
-console.log(`Modern Warfare live battles: /ws/war`);
 new ShooterLiveService({ store }).attach(http, "/ws/shooter", allowOrigin);
 console.log(`Modern Warfare shooter matches: /ws/shooter`);

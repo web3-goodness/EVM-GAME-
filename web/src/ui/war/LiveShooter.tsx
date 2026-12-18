@@ -6,15 +6,19 @@ import {
   type ShooterInput,
   type ShooterMapId,
 } from "../../game/shooter";
-import { ShooterClient } from "../../game/shooterRemote";
+import { ShooterPracticeSession } from "../../game/shooterPractice";
+import { ShooterClient, type ShooterSession } from "../../game/shooterRemote";
 import { ShooterAudio } from "../../three/war/ShooterAudio";
 import { ShooterView } from "../../three/war/ShooterView";
 import { exitGameplayFullscreen, FullscreenToggle, requestGameplayFullscreen } from "../FullscreenToggle";
 
-export function LiveShooter({ onExit }: { onExit: () => void }) {
+export function LiveShooter({ onExit, mode = "online" }: { onExit: () => void; mode?: "online" | "practice" }) {
   const [, redraw] = useState(0);
-  const clientRef = useRef<ShooterClient | null>(null);
-  if (!clientRef.current) clientRef.current = new ShooterClient(() => redraw((n) => n + 1));
+  const clientRef = useRef<ShooterSession | null>(null);
+  if (!clientRef.current) {
+    const onChange = () => redraw((n) => n + 1);
+    clientRef.current = mode === "practice" ? new ShooterPracticeSession(onChange) : new ShooterClient(onChange);
+  }
   const client = clientRef.current;
   const [selected, setSelected] = useState<ShooterMapId>("frontline");
 
@@ -34,7 +38,7 @@ export function LiveShooter({ onExit }: { onExit: () => void }) {
   };
 
   if (client.state.kind === "found" || client.state.kind === "playing" || client.state.kind === "over") {
-    return <ShooterArena client={client} onExit={leave} />;
+    return <ShooterArena client={client} onExit={leave} mode={mode} />;
   }
 
   return (
@@ -42,7 +46,7 @@ export function LiveShooter({ onExit }: { onExit: () => void }) {
       <div className="card shooter-lobby-card">
         <div className="shooter-lobby-head">
           <div>
-            <div className="action-ribbon gold">Modern Warfare · online 1v1</div>
+            <div className="action-ribbon gold">Modern Warfare · {mode === "practice" ? "practice" : "online 1v1"}</div>
             <h1 className="screen-title">Choose your battlefield</h1>
           </div>
           <FullscreenToggle />
@@ -50,7 +54,11 @@ export function LiveShooter({ onExit }: { onExit: () => void }) {
         {client.state.kind === "connecting" && <p className="muted">Connecting to the battle server…</p>}
         {client.state.kind === "selecting" && (
           <>
-            <p className="muted">Real players only. The server validates movement, cover, shots, damage, and match results.</p>
+            <p className="muted">
+              {mode === "practice"
+                ? "Train against a computer-controlled soldier using the same movement, cover, weapons, and hit simulation. Practice does not change progression."
+                : "Real players only. The server validates movement, cover, shots, damage, and match results."}
+            </p>
             <div className="shooter-map-grid">
               {SHOOTER_MAP_IDS.map((id) => {
                 const map = SHOOTER_MAPS[id];
@@ -68,7 +76,7 @@ export function LiveShooter({ onExit }: { onExit: () => void }) {
               })}
             </div>
             <button className="primary big wide" onClick={() => findOpponent(selected)}>
-              Find a real opponent
+              {mode === "practice" ? "Start practice match" : "Find a real opponent"}
             </button>
           </>
         )}
@@ -93,7 +101,7 @@ export function LiveShooter({ onExit }: { onExit: () => void }) {
   );
 }
 
-function ShooterArena({ client, onExit }: { client: ShooterClient; onExit: () => void }) {
+function ShooterArena({ client, onExit, mode }: { client: ShooterSession; onExit: () => void; mode: "online" | "practice" }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<ShooterView | null>(null);
   const audio = useRef<ShooterAudio | null>(null);
@@ -383,8 +391,11 @@ function ShooterArena({ client, onExit }: { client: ShooterClient; onExit: () =>
               {client.state.reward.note ? ` · ${client.state.reward.note}` : ""}
             </p>
           )}
+          {mode === "practice" && <p className="muted">Practice results do not affect account progression or online rankings.</p>}
           {client.state.progressionError && <p className="error">Match ended, but progression could not be recorded. Please contact support.</p>}
-          <button className="primary big" onClick={() => { void requestGameplayFullscreen(); client.queue(match.mapId); }}>Find another opponent</button>
+          <button className="primary big" onClick={() => { void requestGameplayFullscreen(); client.queue(match.mapId); }}>
+            {mode === "practice" ? "Practice again" : "Find another opponent"}
+          </button>
           <button className="ghost wide" onClick={onExit}>Return to lobby</button>
         </div>
       )}

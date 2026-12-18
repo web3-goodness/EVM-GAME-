@@ -4286,7 +4286,7 @@ button.war-surrender {
 }
 .shooter-tools {
   position: absolute;
-  top: max(76px, calc(env(safe-area-inset-top) + 66px));
+  top: max(96px, calc(env(safe-area-inset-top) + 86px));
   right: max(10px, env(safe-area-inset-right));
   display: flex;
   gap: 7px;
@@ -4611,7 +4611,7 @@ button.war-surrender {
   .shooter-scoreboard { top: max(5px, env(safe-area-inset-top)); }
   .shooter-player-card { padding: 5px 8px; gap: 2px 5px; }
   .shooter-match-meta { padding: 4px 9px; }
-  .shooter-tools { top: max(54px, calc(env(safe-area-inset-top) + 46px)); }
+  .shooter-tools { top: max(86px, calc(env(safe-area-inset-top) + 76px)); }
   .shooter-stick {
     width: 102px;
     height: 102px;

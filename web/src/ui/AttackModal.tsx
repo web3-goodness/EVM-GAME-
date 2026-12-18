@@ -15,8 +15,8 @@ interface Props {
   busy: boolean;
   onLaunch: (target: TargetInfo, sent: number[]) => void;
   onClose: () => void;
-  /** opens the Modern Warfare battlefield (practice against the computer commander) */
-  onModernWar?: () => void;
+  /** opens Modern Warfare shooter practice without using colony troops or resources */
+  onShooterPractice?: () => void;
 }
 
 const SCOUT_RUNS = 24;
@@ -28,7 +28,7 @@ function blockReason(t: TargetInfo, myTrophies: number, now: number): string | n
   return null;
 }
 
-export function AttackModal({ client, cfg, myId, live, myTrophies, busy, onLaunch, onClose, onModernWar }: Props) {
+export function AttackModal({ client, cfg, myId, live, myTrophies, busy, onLaunch, onClose, onShooterPractice }: Props) {
   const [targets, setTargets] = useState<TargetInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [target, setTarget] = useState<TargetInfo | null>(null);
@@ -78,17 +78,16 @@ export function AttackModal({ client, cfg, myId, live, myTrophies, busy, onLaunc
   if (!target) {
     return (
       <Modal title="⚔ Choose a target" onClose={onClose} wide>
-        {onModernWar && (
+        {onShooterPractice && (
           <div className="attack-modern">
             <div>
               <b>Modern Warfare practice battle</b>
               <p className="muted small">
-                Command rifle squads, anti-armour teams, tanks and artillery against a computer commander on a full 3D battlefield.
-                Practice: it does not use your colony's soldiers or resources.
+                Fight a computer-controlled soldier with modern guns across the shooter maps. Practice does not use your colony's soldiers or resources.
               </p>
             </div>
-            <button className="primary" onClick={onModernWar}>
-              Practice battle →
+            <button className="primary" onClick={onShooterPractice}>
+              Enter shooter practice →
             </button>
           </div>
         )}

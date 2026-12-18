@@ -35,7 +35,7 @@ const initialColonyView = (): "2d" | "3d" => {
   if (q === "3d" || q === "2d") return q;
   return localStorage.getItem(COLONY_VIEW_KEY) === "3d" ? "3d" : "2d";
 };
-const WarPractice = lazy(() => import("./ui/war/WarPractice").then((m) => ({ default: m.WarPractice })));
+const LiveShooter = lazy(() => import("./ui/war/LiveShooter").then((m) => ({ default: m.LiveShooter })));
 const BattleReplay = lazy(() => import("./ui/BattleReplay").then((m) => ({ default: m.BattleReplay })));
 
 /** Top-level router: account onboarding first, then the lobby, then the colony game. */
@@ -161,7 +161,7 @@ function Game({ client, cfg, colonyId, onLeave }: { client: GameClient; cfg: Gam
   const [busy, setBusy] = useState<string | null>(null);
   const [panel, setPanel] = useState<"attack" | "leaderboard" | "log" | null>(null);
   const [replay, setReplay] = useState<BattleRecord | null>(null);
-  const [modernWar, setModernWar] = useState(false);
+  const [shooterPractice, setShooterPractice] = useState(false);
   const [shopTab, setShopTab] = useState<"gems" | "items" | "wardrobe" | null>(null);
   const [wallet, setWallet] = useState<WalletState | null>(null);
   const [catalog, setCatalog] = useState<ShopCatalog | null>(null);
@@ -386,16 +386,16 @@ function Game({ client, cfg, colonyId, onLeave }: { client: GameClient; cfg: Gam
           busy={busy === "attack"}
           onLaunch={launch}
           onClose={() => setPanel(null)}
-          onModernWar={() => {
+          onShooterPractice={() => {
             setPanel(null);
-            setModernWar(true);
+            setShooterPractice(true);
           }}
         />
       )}
-      {modernWar && (
-        <ErrorBoundary what="Modern Warfare battle" onBack={() => setModernWar(false)}>
+      {shooterPractice && (
+        <ErrorBoundary what="Modern Warfare practice" onBack={() => setShooterPractice(false)}>
           <Suspense fallback={<div className="war center-screen muted">Deploying to the battlefield…</div>}>
-            <WarPractice level="medium" onExit={() => setModernWar(false)} />
+            <LiveShooter mode="practice" onExit={() => setShooterPractice(false)} />
           </Suspense>
         </ErrorBoundary>
       )}

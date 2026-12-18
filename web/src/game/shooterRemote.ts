@@ -1,37 +1,17 @@
 import { getToken, SERVER } from "../account/api";
 import type { ShooterInput, ShooterMapId, ShooterSnapshot } from "./shooter";
+import type { ShooterClientState, ShooterMatchInfo, ShooterSession } from "./shooterTypes";
+export type { ShooterClientState, ShooterMatchInfo, ShooterSession } from "./shooterTypes";
 
-export type ShooterClientState =
-  | { kind: "connecting" }
-  | { kind: "selecting" }
-  | { kind: "searching"; waiting: number; since: number }
-  | { kind: "found"; opponent: string }
-  | { kind: "playing" }
-  | {
-      kind: "over";
-      winner: 0 | 1 | -1;
-      reason: string;
-      reward: { outcome: "win" | "loss" | "draw"; points: number; xp: number; note: string | null } | null;
-      progressionError: boolean;
-    }
-  | { kind: "error"; message: string };
-
-interface MatchInfo {
-  id: string;
-  seat: 0 | 1;
-  mapId: ShooterMapId;
-  opponent: string;
-  connected: boolean;
-}
-
-export class ShooterClient {
+export class ShooterClient implements ShooterSession {
   state: ShooterClientState = { kind: "connecting" };
-  match: MatchInfo | null = null;
+  match: ShooterMatchInfo | null = null;
   snapshot: ShooterSnapshot | null = null;
   opponentConnected = true;
   opponentGraceUntil = 0;
   private ws: WebSocket | null = null;
   private closed = false;
+  private generation = 0;
   private wantQueue = false;
   private selectedMap: ShooterMapId = "frontline";
   private retries = 0;
@@ -48,14 +28,18 @@ export class ShooterClient {
   }
 
   connect() {
-    if (this.closed) return;
+    this.closed = false;
+    if (this.ws && this.ws.readyState !== WebSocket.CLOSED) return;
+    const generation = ++this.generation;
     const ws = new WebSocket(SERVER.replace(/^http/, "ws") + "/ws/shooter");
     this.ws = ws;
     ws.onopen = () => {
+      if (this.closed || generation !== this.generation) return;
       this.retries = 0;
       ws.send(JSON.stringify({ t: "hello", token: getToken() }));
     };
     ws.onmessage = (event) => {
+      if (this.closed || generation !== this.generation) return;
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(String(event.data));
@@ -65,10 +49,13 @@ export class ShooterClient {
       this.onMessage(msg);
     };
     ws.onclose = () => {
-      if (this.closed) return;
+      if (this.closed || generation !== this.generation) return;
+      if (this.ws === ws) this.ws = null;
       if (this.retries++ < 10) {
         this.setState({ kind: this.wantQueue ? "connecting" : this.match ? "playing" : "connecting" });
-        window.setTimeout(() => this.connect(), 1000 + this.retries * 500);
+        window.setTimeout(() => {
+          if (!this.closed && generation === this.generation) this.connect();
+        }, 1000 + this.retries * 500);
       } else {
         this.setState({ kind: "error", message: `Lost the connection to the battle server at ${SERVER}.` });
       }
@@ -184,6 +171,9 @@ export class ShooterClient {
 
   close() {
     this.closed = true;
-    this.ws?.close();
+    this.generation++;
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close();
   }
 }
