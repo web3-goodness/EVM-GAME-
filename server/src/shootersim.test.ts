@@ -3,10 +3,11 @@ import { describe, it } from "node:test";
 import {
   SHOOTER_MAP_IDS,
   SHOOTER_MAPS,
-  SHOOTER_WEAPONS,
+  SHOOTER_WEAPON,
   ShooterMatch,
   sanitizeShooterInput,
 } from "../../web/src/game/shooter.ts";
+import { normalizeJoystick, parseShooterControlLayout, shooterControlStorageKey } from "../../web/src/game/shooterControls.ts";
 
 describe("Modern Warfare shooter simulation", () => {
   it("keeps the original field and exposes two distinct balanced arena layouts", () => {
@@ -34,7 +35,6 @@ describe("Modern Warfare shooter simulation", () => {
       pitch: -9,
       fire: "yes",
       sprint: true,
-      weapon: 1,
     });
     assert.deepEqual(input, {
       moveX: 1,
@@ -46,33 +46,86 @@ describe("Modern Warfare shooter simulation", () => {
       sprint: true,
       crouch: false,
       reload: false,
-      weapon: 1,
     });
   });
 
-  it("moves in every joystick direction, including diagonals", () => {
+  it("maps joystick directions to camera-relative movement at every facing", () => {
     const directions = [
-      { moveX: -1, moveY: 0, dx: -1, dz: 0 },
-      { moveX: 1, moveY: 0, dx: 1, dz: 0 },
-      { moveX: 0, moveY: -1, dx: 0, dz: -1 },
-      { moveX: 0, moveY: 1, dx: 0, dz: 1 },
-      { moveX: -1, moveY: -1, dx: -1, dz: -1 },
-      { moveX: 1, moveY: -1, dx: 1, dz: -1 },
-      { moveX: -1, moveY: 1, dx: -1, dz: 1 },
-      { moveX: 1, moveY: 1, dx: 1, dz: 1 },
+      { moveX: -1, moveY: 0 },
+      { moveX: 1, moveY: 0 },
+      { moveX: 0, moveY: -1 },
+      { moveX: 0, moveY: 1 },
+      { moveX: -1, moveY: -1 },
+      { moveX: 1, moveY: -1 },
+      { moveX: -1, moveY: 1 },
+      { moveX: 1, moveY: 1 },
     ];
-    for (const direction of directions) {
-      const match = new ShooterMatch("dustline", 74);
-      match.start();
-      const player = match.players[0];
-      player.x = -32;
-      player.z = 0;
-      player.yaw = 0;
-      match.setInput(0, { ...direction, yaw: 0 });
-      for (let i = 0; i < 20; i++) match.tickOnce();
-      assert.equal(Math.sign(player.x + 32), direction.dx, `moveX ${direction.moveX}, moveY ${direction.moveY} x`);
-      assert.equal(Math.sign(player.z), direction.dz, `moveX ${direction.moveX}, moveY ${direction.moveY} z`);
+    const facings = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+    for (const yaw of facings) {
+      for (const direction of directions) {
+        const match = new ShooterMatch("dustline", 74);
+        match.start();
+        const player = match.players[0];
+        player.x = 0;
+        player.z = 0;
+        match.setInput(0, { ...direction, yaw });
+        for (let i = 0; i < 20; i++) match.tickOnce();
+        const dx = player.x;
+        const dz = player.z;
+        const right = dx * -Math.cos(yaw) + dz * Math.sin(yaw);
+        const forward = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+        const sign = (value: number) => Math.abs(value) < 1e-6 ? 0 : Math.sign(value);
+        assert.equal(sign(right), direction.moveX, `right at yaw ${yaw}, input ${direction.moveX}/${direction.moveY}`);
+        assert.equal(sign(forward), direction.moveY, `forward at yaw ${yaw}, input ${direction.moveX}/${direction.moveY}`);
+      }
     }
+  });
+
+  it("normalizes joystick drag direction and enables sprint only at its outer edge", () => {
+    const left = normalizeJoystick(-50, 0, 100);
+    assert.equal(left.moveX, -0.5);
+    assert.equal(Math.abs(left.moveY), 0);
+    assert.equal(left.sprint, false);
+    const up = normalizeJoystick(0, -50, 100);
+    assert.equal(up.moveX, 0);
+    assert.equal(up.moveY, 0.5);
+    assert.equal(up.sprint, false);
+    const diagonal = normalizeJoystick(100, 100, 100);
+    assert.ok(Math.abs(diagonal.moveX - Math.SQRT1_2) < 1e-12);
+    assert.ok(Math.abs(diagonal.moveY + Math.SQRT1_2) < 1e-12);
+    assert.equal(diagonal.sprint, true);
+    assert.equal(normalizeJoystick(94, 0, 100).sprint, false);
+    assert.equal(normalizeJoystick(95, 0, 100).sprint, true);
+  });
+
+  it("sprints faster than walking in all cardinal and diagonal joystick directions", () => {
+    const directions = [
+      [-1, 0], [1, 0], [0, -1], [0, 1],
+      [-1, -1], [1, -1], [-1, 1], [1, 1],
+    ];
+    for (const [moveX, moveY] of directions) {
+      const distances = [false, true].map((sprint) => {
+        const match = new ShooterMatch("dustline", 45);
+        match.start();
+        const player = match.players[0];
+        player.x = 0;
+        player.z = -24;
+        match.setInput(0, { moveX, moveY, yaw: 0, sprint });
+        match.tickOnce();
+        return Math.hypot(player.x, player.z + 24);
+      });
+      assert.ok(distances[1] > distances[0], `sprint should be faster for moveX ${moveX}, moveY ${moveY}`);
+    }
+  });
+
+  it("parses per-account control layouts and ignores invalid positions", () => {
+    const keyA = shooterControlStorageKey("account-a");
+    assert.notEqual(keyA, shooterControlStorageKey("account-b"));
+    assert.deepEqual(
+      parseShooterControlLayout({ fire: { x: 0.2, y: 0.7 }, aim: { x: 2, y: 0.5 }, other: { x: 0.5, y: 0.5 } }),
+      { fire: { x: 0.2, y: 0.7 } },
+    );
+    assert.deepEqual(parseShooterControlLayout(null), {});
   });
 
   it("applies server-calculated hits, headshot damage, and a match-winning kill", () => {
@@ -132,86 +185,71 @@ describe("Modern Warfare shooter simulation", () => {
     }
   });
 
-  it("gives the rifle and marksman rifle distinct authoritative damage, fire rate, ammunition, and recoil control", () => {
-    assert.notEqual(SHOOTER_WEAPONS[0].magazine, SHOOTER_WEAPONS[1].magazine);
-    assert.notEqual(SHOOTER_WEAPONS[0].interval, SHOOTER_WEAPONS[1].interval);
-    assert.notEqual(SHOOTER_WEAPONS[0].damage, SHOOTER_WEAPONS[1].damage);
-    assert.notEqual(SHOOTER_WEAPONS[0].reload, SHOOTER_WEAPONS[1].reload);
+  it("fires along the aimed crosshair and keeps hit detection authoritative on the server", () => {
+    const match = new ShooterMatch("ironclad-yard", 42);
+    match.start();
+    const [attacker, target] = match.players;
+    attacker.x = -10;
+    attacker.z = 10;
+    target.x = -10;
+    target.z = 20;
+    const pitch = Math.atan2(-0.5, 10);
+    match.setInput(0, { yaw: 0, pitch, aim: true, fire: true });
 
-    const fireForTenTicks = (weapon: 0 | 1, aim: boolean) => {
-      const match = new ShooterMatch("dustline", 42);
-      match.start();
-      match.players[0].x = -6;
-      match.players[0].z = 25;
-      match.players[1].x = 6;
-      match.players[1].z = 25;
-      match.setInput(0, { weapon, aim, yaw: Math.PI / 2, fire: true });
-      const shots = [];
-      let snapshot = match.snapshot();
-      for (let i = 0; i < 10; i++) {
-        snapshot = match.tickOnce();
-        shots.push(...snapshot.events.filter((event) => event.type === "shot"));
-      }
-      return { snapshot, shots };
-    };
-    const rifle = fireForTenTicks(0, false);
-    const dmr = fireForTenTicks(1, false);
-    assert.equal(rifle.snapshot.players[0].ammo, 28);
-    assert.equal(dmr.snapshot.players[0].ammo, 9);
-    assert.ok(rifle.snapshot.players[1].health < 100);
-    assert.ok(dmr.snapshot.players[1].health < rifle.snapshot.players[1].health, "the DMR deals more damage per hit");
+    const snapshot = match.tickOnce();
+    const shot = snapshot.events.find((event) => event.type === "shot" && event.player === 0);
+    assert.ok(shot?.type === "shot");
+    assert.equal(shot.hit, true);
+    assert.equal(shot.yaw, 0);
+    assert.equal(shot.pitch, pitch);
+    assert.equal(snapshot.players[0].aiming, true);
+    assert.equal(snapshot.players[0].firing, true);
+    assert.equal(snapshot.players[0].ammo, SHOOTER_WEAPON.magazine - 1);
+    assert.equal(snapshot.players[1].health, 70);
+    assert.ok(snapshot.events.some((event) => event.type === "hit" && event.player === 1));
 
-    const rifleShot = rifle.shots[0];
-    const aimedRifle = fireForTenTicks(0, true).shots[0];
-    assert.ok(rifleShot?.type === "shot" && aimedRifle?.type === "shot");
-    assert.ok(
-      Math.abs(Math.atan2(Math.sin(aimedRifle.yaw - Math.PI / 2), Math.cos(aimedRifle.yaw - Math.PI / 2))) <
-        Math.abs(Math.atan2(Math.sin(rifleShot.yaw - Math.PI / 2), Math.cos(rifleShot.yaw - Math.PI / 2))),
-      "aiming tightens the server-calculated shot spread",
-    );
-
-    const longRangeShot = (weapon: 0 | 1) => {
-      const match = new ShooterMatch("frontline", 71);
-      match.start();
-      match.players[0].x = -50;
-      match.players[0].z = 70;
-      match.players[1].x = 50;
-      match.players[1].z = 70;
-      match.setInput(0, { weapon, aim: true, yaw: Math.PI / 2, pitch: Math.atan2(0.15, 100), fire: true });
-      return match.tickOnce();
-    };
-    assert.equal(longRangeShot(0).players[1].health, 100, "the assault rifle is less effective beyond its range");
-    assert.ok(longRangeShot(1).players[1].health < 100, "the marksman rifle retains precision at range");
-
-    const dmrReload = new ShooterMatch("dustline", 72);
-    dmrReload.start();
-    dmrReload.setInput(0, { weapon: 1, fire: true, yaw: Math.PI / 2, aim: true });
-    dmrReload.tickOnce();
-    dmrReload.setInput(0, { weapon: 1, reload: true });
-    for (let i = 0; i < SHOOTER_WEAPONS[1].reload + 1; i++) dmrReload.tickOnce();
-    assert.equal(dmrReload.players[0].ammo, SHOOTER_WEAPONS[1].magazine);
-    assert.equal(dmrReload.players[0].reserve, SHOOTER_WEAPONS[1].reserve - 1);
+    const miss = new ShooterMatch("ironclad-yard", 43);
+    miss.start();
+    miss.players[0].x = -10;
+    miss.players[0].z = 10;
+    miss.players[1].x = -10;
+    miss.players[1].z = 20;
+    miss.setInput(0, { yaw: Math.PI / 2, pitch, aim: true, fire: true });
+    const missSnapshot = miss.tickOnce();
+    assert.equal(missSnapshot.players[1].health, 100);
+    assert.ok(missSnapshot.events.some((event) => event.type === "shot" && !event.hit));
   });
 
-  it("automatically reloads the selected weapon after its last round", () => {
+  it("automatically reloads the single rifle after its last round", () => {
     const match = new ShooterMatch("dustline", 73);
     match.start();
     const player = match.players[0];
-    player.weapon = 1;
     player.ammo = 1;
     player.reserve = 7;
-    match.setInput(0, { weapon: 1, yaw: Math.PI / 2, fire: true });
+    match.setInput(0, { yaw: Math.PI / 2, fire: true });
 
-    match.tickOnce();
+    const shot = match.tickOnce();
     assert.equal(player.ammo, 0);
-    match.setInput(0, { weapon: 1, yaw: Math.PI / 2 });
+    assert.ok(shot.events.some((event) => event.type === "shot" && event.player === 0));
+    match.setInput(0, { yaw: Math.PI / 2 });
     const reloadStart = match.tickOnce();
-    assert.equal(player.reloadTicks, SHOOTER_WEAPONS[1].reload);
-    assert.ok(reloadStart.events.some((event) => event.type === "reload" && event.weapon === 1));
+    assert.equal(player.reloadTicks, SHOOTER_WEAPON.reload);
+    assert.ok(reloadStart.events.some((event) => event.type === "reload" && event.player === 0));
 
-    for (let i = 0; i < SHOOTER_WEAPONS[1].reload; i++) match.tickOnce();
+    for (let i = 0; i < SHOOTER_WEAPON.reload; i++) match.tickOnce();
     assert.equal(player.ammo, 7);
     assert.equal(player.reserve, 0);
+
+    const manual = new ShooterMatch("dustline", 74);
+    manual.start();
+    manual.players[0].ammo = 5;
+    manual.players[0].reserve = 4;
+    manual.setInput(0, { reload: true });
+    const manualStart = manual.tickOnce();
+    assert.ok(manualStart.events.some((event) => event.type === "reload" && event.player === 0));
+    for (let i = 0; i < SHOOTER_WEAPON.reload; i++) manual.tickOnce();
+    assert.equal(manual.players[0].ammo, 9);
+    assert.equal(manual.players[0].reserve, 0);
   });
 
   it("slides along cover, reloads from reserve, and respawns after a kill", () => {

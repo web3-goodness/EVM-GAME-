@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { SHOOTER_HZ, SHOOTER_MAP_IDS, ShooterMatch } from "../../web/src/game/shooter.ts";
+import { SHOOTER_HZ, SHOOTER_MAP_IDS, SHOOTER_WEAPON, ShooterMatch } from "../../web/src/game/shooter.ts";
 import { ShooterPracticeSession, shooterPracticeBotInput } from "../../web/src/game/shooterPractice.ts";
 
 const stateKind = (session: ShooterPracticeSession) => session.state.kind;
@@ -24,7 +24,7 @@ describe("Modern Warfare shooter practice", () => {
     }
   });
 
-  it("selects the marksman rifle at long range", () => {
+  it("uses the single rifle and keeps its magazine while moving toward an opponent", () => {
     for (const mapId of SHOOTER_MAP_IDS) {
       const game = new ShooterMatch(mapId, 73);
       game.start();
@@ -32,9 +32,8 @@ describe("Modern Warfare shooter practice", () => {
       game.setInput(1, input);
 
       const state = game.tickOnce();
-      assert.equal(state.players[1].weapon, 1, `${mapId} selects the marksman rifle at spawn distance`);
-      assert.equal(state.players[1].ammo, 10, `${mapId} does not fire while moving`);
-      assert.equal(input.aim, true);
+      assert.equal(state.players[1].ammo, SHOOTER_WEAPON.magazine, `${mapId} does not fire while moving`);
+      assert.equal(input.aim, Math.hypot(game.players[0].x - game.players[1].x, game.players[0].z - game.players[1].z) <= SHOOTER_WEAPON.range * 0.9);
       assert.equal(input.fire, false);
     }
   });

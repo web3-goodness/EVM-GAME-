@@ -21,7 +21,7 @@ export class ShooterView {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(54, 1, 0.1, 900);
-  private readonly models: [[Trooper, Trooper], [Trooper, Trooper]];
+  private readonly models: [Trooper, Trooper];
   private readonly flashes: [THREE.Mesh, THREE.Mesh];
   private readonly mapId: ShooterMapId;
   private readonly geometries = new Set<THREE.BufferGeometry>();
@@ -80,14 +80,8 @@ export class ShooterView {
 
     this.buildGround(colors.ground);
     this.buildMap();
-    this.models = [
-      [makeTrooper(0, "rifle", 0, false), makeTrooper(0, "marksman", 0, false)],
-      [makeTrooper(1, "rifle", 1, false), makeTrooper(1, "marksman", 0, false)],
-    ];
-    this.models.forEach((weapons) => weapons.forEach((model, weapon) => {
-      model.root.visible = weapon === 0;
-      this.scene.add(model.root);
-    }));
+    this.models = [makeTrooper(0, "rifle", 0, false), makeTrooper(1, "rifle", 1, false)];
+    this.models.forEach((model) => this.scene.add(model.root));
     const flashGeo = this.track(new THREE.SphereGeometry(0.13, 8, 6));
     const flashMats = [
       new THREE.MeshBasicMaterial({ color: "#ffbd56", transparent: true, opacity: 0.95 }),
@@ -119,21 +113,21 @@ export class ShooterView {
     this.receivedAt = performance.now();
     for (const event of snapshot.events) {
       if (event.type !== "shot") continue;
-      this.flashes[event.player].position.set(event.x + Math.sin(event.yaw) * 0.65, 1.38, event.z + Math.cos(event.yaw) * 0.65);
-      this.flashes[event.player].scale.setScalar(event.weapon === 1 ? 1.35 : 1);
-      (this.flashes[event.player].material as THREE.MeshBasicMaterial).color.set(event.weapon === 1 ? "#fff0bc" : "#ffbd56");
+      this.flashes[event.player].position.set(event.x + Math.sin(event.yaw) * 0.65, event.y, event.z + Math.cos(event.yaw) * 0.65);
+      this.flashes[event.player].scale.setScalar(1);
+      (this.flashes[event.player].material as THREE.MeshBasicMaterial).color.set("#ffbd56");
       this.flashes[event.player].visible = true;
       this.flashUntil[event.player] = performance.now() + 72;
       const end = new THREE.Vector3(
         event.x + Math.sin(event.yaw) * Math.cos(event.pitch) * 38,
-        1.38 + Math.sin(event.pitch) * 38,
+        event.y + Math.sin(event.pitch) * 38,
         event.z + Math.cos(event.yaw) * Math.cos(event.pitch) * 38,
       );
       const geometry = this.track(new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(event.x, 1.38, event.z),
+        new THREE.Vector3(event.x, event.y, event.z),
         end,
       ]));
-      const color = event.weapon === 1 ? "#ffe0a3" : event.player === 0 ? "#acd9ff" : "#ffb59d";
+      const color = event.player === 0 ? "#acd9ff" : "#ffb59d";
       const material = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.86 });
       this.ownMaterial(material);
       const line = new THREE.Line(geometry, material);
@@ -349,8 +343,7 @@ export class ShooterView {
   }
 
   private animateActor(seat: 0 | 1, p: ShooterPlayerState, previous: ShooterPlayerState | undefined, dt: number) {
-    this.models[seat].forEach((model, weapon) => { model.root.visible = weapon === p.weapon; });
-    const actor = this.models[seat][p.weapon];
+    const actor = this.models[seat];
     actor.root.position.set(p.x, 0, p.z);
     actor.root.rotation.y = p.yaw;
     const speed = previous ? Math.hypot(p.x - previous.x, p.z - previous.z) / Math.max(dt, 0.016) : 0;
@@ -404,7 +397,7 @@ export class ShooterView {
       this.camera.fov = this.look.aim ? (this.camera.aspect < 0.85 ? 48 : 43) : (this.camera.aspect < 0.85 ? 60 : 54);
       this.camera.updateProjectionMatrix();
       this.animateActor(seat, { ...me, x: px, z: pz, yaw: pyaw, pitch: ppitch }, from, Math.max(dt, 0.016));
-      if (this.look.aim) this.models[seat][me.weapon].root.visible = false;
+      if (this.look.aim) this.models[seat].root.visible = false;
       const other = (1 - seat) as 0 | 1;
       const foe = current.players[other];
       const oldFoe = previous?.players[other] ?? foe;

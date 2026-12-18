@@ -4309,8 +4309,7 @@ button.war-surrender {
   color: #f0a29b;
 }
 .shooter-tool.mic { min-width: 44px; font-size: 10px; font-weight: 800; }
-.shooter-tool.mic.active,
-.shooter-run-toggle.active {
+.shooter-tool.mic.active {
   color: #ffe69c;
   border-color: #f1d27b;
   box-shadow: 0 0 12px rgba(241, 210, 123, 0.28);
@@ -4447,8 +4446,8 @@ button.war-surrender {
   right: max(18px, env(safe-area-inset-right));
   bottom: max(215px, calc(env(safe-area-inset-bottom) + 205px));
   display: grid;
-  grid-template-columns: auto auto;
-  gap: 2px 10px;
+  grid-template-columns: auto;
+  gap: 2px;
   align-items: center;
   padding: 8px 11px;
   border: 1px solid rgba(220, 228, 223, 0.26);
@@ -4456,27 +4455,11 @@ button.war-surrender {
   background: rgba(8, 12, 12, 0.78);
   text-shadow: 0 2px 5px #000;
 }
-.shooter-ammo span {
-  color: #dfc98d;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-}
 .shooter-ammo b {
-  grid-row: span 2;
   font-size: 20px;
   font-variant-numeric: tabular-nums;
 }
 .shooter-ammo small { color: #aeb8b3; font-size: 12px; }
-.shooter-ammo button {
-  justify-self: start;
-  padding: 2px 6px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 5px;
-  color: #e8e4d7;
-  background: rgba(255, 255, 255, 0.08);
-  font-size: 10px;
-  pointer-events: auto;
-}
 .shooter-disconnect,
 .shooter-loading,
 .shooter-count {
@@ -4508,7 +4491,6 @@ button.war-surrender {
 .shooter-actions {
   display: none;
 }
-.shooter-run-toggle { display: none; }
 .shooter-help {
   position: absolute;
   z-index: 6;
@@ -4539,6 +4521,63 @@ button.war-surrender {
 .shooter-result p { margin: 0; }
 .shooter-result .screen-title {
   font-size: clamp(38px, 8vw, 72px);
+}
+.shooter-control-wrap {
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+}
+.shooter-layout-tools {
+  position: fixed;
+  z-index: 12;
+  display: none;
+  top: auto;
+  left: 50%;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  max-width: calc(100vw - 20px);
+  padding: 5px;
+  border: 1px solid rgba(216, 180, 95, 0.4);
+  border-radius: 10px;
+  background: rgba(8, 12, 12, 0.9);
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+.shooter-layout-tools > button {
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid rgba(228, 205, 143, 0.5);
+  border-radius: 7px;
+  color: #f3e6c4;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.shooter-layout-tools > span,
+.shooter-layout-tools > small {
+  color: #f0dfb4;
+  font-size: 10px;
+}
+.shooter-layout-tools > span { white-space: nowrap; }
+.shooter-layout-tools > small { color: #ffc2b8; }
+.shooter.editing-controls [data-control-id] {
+  outline: 1px dashed rgba(255, 226, 151, 0.75);
+  cursor: grab;
+}
+.shooter.editing-controls [data-control-id][data-dragging="true"] {
+  z-index: 13;
+  outline: 2px solid #ffe297;
+  cursor: grabbing;
+}
+.shooter.editing-controls [data-control-id][data-invalid-position="true"] {
+  outline: 2px solid #ff6257;
+}
+.shooter.editing-controls .shooter-layout-tools > button {
+  cursor: pointer;
 }
 .shooter-lobby {
   width: 100vw;
@@ -4592,6 +4631,8 @@ button.war-surrender {
 }
 .shooter-lobby-card > .link { justify-self: start; }
 @media (pointer: coarse), (max-width: 760px) {
+  .shooter-layout-tools { display: flex; }
+  .shooter-layout-tools { display: flex; }
   .shooter-look { left: 35%; top: 62px; }
   .shooter-stick {
     position: absolute;
@@ -4639,20 +4680,25 @@ button.war-surrender {
     touch-action: none;
     pointer-events: auto;
   }
+  .shooter-touch-button.aim {
+    min-width: 40px;
+    min-height: 40px;
+  }
   .shooter-touch-button.fire {
     left: max(16px, env(safe-area-inset-left));
     right: auto;
     bottom: max(150px, calc(env(safe-area-inset-bottom) + 142px));
-    width: 62px;
-    height: 62px;
+    width: 56px;
+    height: 56px;
     border-width: 2px;
     background: radial-gradient(circle at 45% 35%, #b64735, #42150f);
   }
   .shooter-touch-button.aim {
-    right: 92px;
-    bottom: 4px;
-    width: 64px;
-    height: 64px;
+    left: calc(max(16px, env(safe-area-inset-left)) + 36px);
+    right: auto;
+    bottom: max(174px, calc(env(safe-area-inset-bottom) + 166px));
+    width: 44px;
+    height: 44px;
     background: radial-gradient(circle at 45% 35%, #42617a, #111b26);
   }
   .shooter-touch-button.aim.active,
@@ -4672,39 +4718,19 @@ button.war-surrender {
     width: 68px;
     height: 40px;
   }
-  .shooter-touch-button.swap {
-    right: 89px;
-    bottom: 139px;
-    width: 68px;
-    height: 40px;
-  }
   .shooter-ammo {
     right: max(12px, env(safe-area-inset-right));
     bottom: max(224px, calc(env(safe-area-inset-bottom) + 212px));
   }
   .shooter-help { display: none; }
-  .shooter-run-toggle {
-    position: absolute;
-    z-index: 9;
-    left: calc(max(16px, env(safe-area-inset-left)) + clamp(112px, 21vw, 158px) + 8px);
-    bottom: max(44px, calc(env(safe-area-inset-bottom) + 36px));
-    width: 52px;
-    height: 42px;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    border: 1px solid rgba(228, 205, 143, 0.58);
-    border-radius: 12px;
-    color: #f3e6c4;
-    background: rgba(8, 12, 11, 0.88);
-    font-size: 10px;
-    font-weight: 800;
-    touch-action: none;
-  }
 }
 @media (max-width: 650px) {
   .shooter-map-grid { grid-template-columns: 1fr; }
   .shooter-map-card { min-height: 86px; }
+}
+@media (max-width: 380px) {
+  .shooter-layout-tools { gap: 4px; padding: 4px; }
+  .shooter-layout-tools > span { display: none; }
 }
 @media (max-height: 520px) and (orientation: landscape) {
   .shooter-scoreboard { top: max(5px, env(safe-area-inset-top)); }
@@ -4720,21 +4746,20 @@ button.war-surrender {
   .shooter-actions {
     transform: none;
   }
-  .shooter-touch-button.aim { width: 56px; height: 56px; right: 82px; }
+  .shooter-touch-button.aim {
+    left: calc(max(10px, env(safe-area-inset-left)) + 34px);
+    right: auto;
+    bottom: max(138px, calc(env(safe-area-inset-bottom) + 128px));
+    width: 42px;
+    height: 42px;
+  }
   .shooter-touch-button.crouch { right: 82px; width: 56px; }
   .shooter-touch-button.reload { width: 62px; }
-  .shooter-touch-button.swap { right: 79px; width: 62px; }
   .shooter-touch-button.fire {
     left: max(10px, env(safe-area-inset-left));
     bottom: max(118px, calc(env(safe-area-inset-bottom) + 108px));
     width: 56px;
     height: 56px;
-  }
-  .shooter-run-toggle {
-    left: calc(max(10px, env(safe-area-inset-left)) + 110px);
-    bottom: max(30px, calc(env(safe-area-inset-bottom) + 26px));
-    width: 48px;
-    height: 38px;
   }
   .shooter-ammo {
     bottom: max(174px, calc(env(safe-area-inset-bottom) + 166px));

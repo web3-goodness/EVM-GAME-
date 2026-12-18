@@ -1,7 +1,7 @@
 import {
   SHOOTER_MAPS,
   SHOOTER_HZ,
-  SHOOTER_WEAPONS,
+  SHOOTER_WEAPON,
   ShooterMatch,
   sanitizeShooterInput,
   type ShooterInput,
@@ -74,8 +74,7 @@ export function shooterPracticeBotInput(game: ShooterMatch): ShooterInput {
   const dx = human.x - bot.x;
   const dz = human.z - bot.z;
   const distance = Math.max(0.01, Math.hypot(dx, dz));
-  const weapon = (distance > 36 ? 1 : 0) as 0 | 1;
-  const profile = SHOOTER_WEAPONS[weapon];
+  const profile = SHOOTER_WEAPON;
   const blocker = game.blockingObstacle(1);
   const reload = bot.ammo === 0 && bot.reserve > 0;
   let moveX = 0;
@@ -88,7 +87,7 @@ export function shooterPracticeBotInput(game: ShooterMatch): ShooterInput {
       const moveYaw = Math.atan2(goalX, goalZ);
       const aimYaw = Math.atan2(dx, dz);
       const relativeYaw = moveYaw - aimYaw;
-      moveX = Math.sin(relativeYaw);
+      moveX = -Math.sin(relativeYaw);
       moveY = Math.cos(relativeYaw);
     }
   }
@@ -104,7 +103,6 @@ export function shooterPracticeBotInput(game: ShooterMatch): ShooterInput {
     aim,
     sprint: blocker !== null || distance > 38,
     reload,
-    weapon,
   });
 }
 

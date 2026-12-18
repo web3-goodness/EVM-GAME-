@@ -118,7 +118,6 @@ export interface ShooterInput {
   sprint: boolean;
   crouch: boolean;
   reload: boolean;
-  weapon: 0 | 1;
 }
 
 export interface ShooterPlayerState {
@@ -129,7 +128,6 @@ export interface ShooterPlayerState {
   health: number;
   kills: number;
   deaths: number;
-  weapon: 0 | 1;
   ammo: number;
   reserve: number;
   reloadTicks: number;
@@ -143,11 +141,11 @@ export interface ShooterPlayerState {
 }
 
 export type ShooterEvent =
-  | { type: "shot"; player: 0 | 1; weapon: 0 | 1; x: number; z: number; yaw: number; pitch: number; hit: boolean }
+  | { type: "shot"; player: 0 | 1; x: number; y: number; z: number; yaw: number; pitch: number; hit: boolean }
   | { type: "hit"; player: 0 | 1; damage: number; headshot: boolean }
   | { type: "kill"; player: 0 | 1; victim: 0 | 1; kills: number }
   | { type: "respawn"; player: 0 | 1 }
-  | { type: "reload"; player: 0 | 1; weapon: 0 | 1 };
+  | { type: "reload"; player: 0 | 1 };
 
 export interface ShooterResult {
   winner: 0 | 1 | -1;
@@ -179,42 +177,22 @@ export function sanitizeShooterInput(value: unknown): ShooterInput {
     sprint: v.sprint === true,
     crouch: v.crouch === true,
     reload: v.reload === true,
-    weapon: v.weapon === 1 ? 1 : 0,
   };
 }
 
-export const SHOOTER_WEAPONS = [
-  {
-    name: "Assault rifle",
-    shortName: "RIFLE",
-    magazine: 30,
-    reserve: 90,
-    damage: 30,
-    headMultiplier: 1.5,
-    interval: 5,
-    reload: 54,
-    range: 95,
-    spread: 0.012,
-    movingSpread: 0.009,
-    recoil: 0.012,
-    recovery: 0.018,
-  },
-  {
-    name: "Marksman rifle",
-    shortName: "DMR",
-    magazine: 10,
-    reserve: 40,
-    damage: 56,
-    headMultiplier: 1.65,
-    interval: 18,
-    reload: 72,
-    range: 130,
-    spread: 0.004,
-    movingSpread: 0.022,
-    recoil: 0.035,
-    recovery: 0.02,
-  },
-] as const;
+export const SHOOTER_WEAPON = {
+  magazine: 30,
+  reserve: 90,
+  damage: 30,
+  headMultiplier: 1.5,
+  interval: 5,
+  reload: 54,
+  range: 95,
+  spread: 0.012,
+  movingSpread: 0.009,
+  recoil: 0.012,
+  recovery: 0.018,
+} as const;
 
 const emptyInput = (): ShooterInput => ({
   moveX: 0,
@@ -226,9 +204,7 @@ const emptyInput = (): ShooterInput => ({
   sprint: false,
   crouch: false,
   reload: false,
-  weapon: 0,
 });
-const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const clamp = (x: number, min: number, max: number) => Math.max(min, Math.min(max, x));
 
 function rayBox(origin: [number, number, number], dir: [number, number, number], box: ShooterObstacle, max: number): number {
@@ -276,14 +252,8 @@ export class ShooterMatch {
   readonly players: [ShooterPlayerState, ShooterPlayerState];
   private inputs: [ShooterInput, ShooterInput] = [emptyInput(), emptyInput()];
   private cooldown: [number, number] = [0, 0];
-  private clips: [[number, number], [number, number]] = [
-    [SHOOTER_WEAPONS[0].magazine, SHOOTER_WEAPONS[1].magazine],
-    [SHOOTER_WEAPONS[0].magazine, SHOOTER_WEAPONS[1].magazine],
-  ];
-  private reserves: [[number, number], [number, number]] = [
-    [SHOOTER_WEAPONS[0].reserve, SHOOTER_WEAPONS[1].reserve],
-    [SHOOTER_WEAPONS[0].reserve, SHOOTER_WEAPONS[1].reserve],
-  ];
+  private clips: [number, number] = [SHOOTER_WEAPON.magazine, SHOOTER_WEAPON.magazine];
+  private reserves: [number, number] = [SHOOTER_WEAPON.reserve, SHOOTER_WEAPON.reserve];
   private recoil: [number, number] = [0, 0];
   private randomState: number;
   private events: ShooterEvent[] = [];
@@ -299,9 +269,8 @@ export class ShooterMatch {
       health: 100,
       kills: 0,
       deaths: 0,
-      weapon: 0,
-      ammo: SHOOTER_WEAPONS[0].magazine,
-      reserve: SHOOTER_WEAPONS[0].reserve,
+      ammo: SHOOTER_WEAPON.magazine,
+      reserve: SHOOTER_WEAPON.reserve,
       reloadTicks: 0,
       respawnTicks: 0,
       moving: false,
@@ -384,19 +353,18 @@ export class ShooterMatch {
       p.shotAge += 1 / SHOOTER_HZ;
       p.hitAge += 1 / SHOOTER_HZ;
       p.firing = false;
-      this.recoil[seat] = Math.max(0, this.recoil[seat] - SHOOTER_WEAPONS[p.weapon].recovery / SHOOTER_HZ);
+      this.recoil[seat] = Math.max(0, this.recoil[seat] - SHOOTER_WEAPON.recovery / SHOOTER_HZ);
       if (p.respawnTicks > 0) {
         p.respawnTicks--;
         if (p.respawnTicks === 0) {
           p.x = (seat === 0 ? -1 : 1) * map.spawnX;
           p.z = 0;
           p.health = 100;
-          const w = SHOOTER_WEAPONS[p.weapon];
-          const loaded = Math.min(w.magazine - this.clips[seat][p.weapon], this.reserves[seat][p.weapon]);
-          this.clips[seat][p.weapon] += loaded;
-          this.reserves[seat][p.weapon] -= loaded;
-          p.ammo = this.clips[seat][p.weapon];
-          p.reserve = this.reserves[seat][p.weapon];
+          const loaded = Math.min(SHOOTER_WEAPON.magazine - this.clips[seat], this.reserves[seat]);
+          this.clips[seat] += loaded;
+          this.reserves[seat] -= loaded;
+          p.ammo = this.clips[seat];
+          p.reserve = this.reserves[seat];
           p.reloadTicks = 0;
           p.yaw = seat === 0 ? Math.PI / 2 : -Math.PI / 2;
           p.pitch = 0;
@@ -404,28 +372,22 @@ export class ShooterMatch {
         }
         continue;
       }
-      p.yaw += clamp(angleDiff(p.yaw, input.yaw), -0.5, 0.5);
+      p.yaw = input.yaw;
       p.pitch = clamp(input.pitch, -0.85, 0.65);
       p.crouch = input.crouch;
       p.aiming = input.aim;
-      if (input.weapon !== p.weapon && p.reloadTicks === 0) {
-        p.weapon = input.weapon;
-        p.ammo = this.clips[seat][p.weapon];
-        p.reserve = this.reserves[seat][p.weapon];
-      }
       if (p.reloadTicks > 0) {
         p.reloadTicks--;
         if (p.reloadTicks === 0) {
-          const w = SHOOTER_WEAPONS[p.weapon];
-          const loaded = Math.min(w.magazine - p.ammo, p.reserve);
+          const loaded = Math.min(SHOOTER_WEAPON.magazine - p.ammo, p.reserve);
           p.ammo += loaded;
           p.reserve -= loaded;
-          this.clips[seat][p.weapon] = p.ammo;
-          this.reserves[seat][p.weapon] = p.reserve;
+          this.clips[seat] = p.ammo;
+          this.reserves[seat] = p.reserve;
         }
-      } else if ((input.reload || p.ammo === 0) && p.ammo < SHOOTER_WEAPONS[p.weapon].magazine && p.reserve > 0) {
-        p.reloadTicks = SHOOTER_WEAPONS[p.weapon].reload;
-        this.events.push({ type: "reload", player: seat, weapon: p.weapon });
+      } else if ((input.reload || p.ammo === 0) && p.ammo < SHOOTER_WEAPON.magazine && p.reserve > 0) {
+        p.reloadTicks = SHOOTER_WEAPON.reload;
+        this.events.push({ type: "reload", player: seat });
       }
       if (this.cooldown[seat] > 0) this.cooldown[seat]--;
 
@@ -435,8 +397,8 @@ export class ShooterMatch {
       const speed = p.crouch ? 1.7 : input.aim ? 3.2 : input.sprint ? 6.1 : 4.5;
       const fx = Math.sin(p.yaw);
       const fz = Math.cos(p.yaw);
-      const rightX = Math.cos(p.yaw);
-      const rightZ = -Math.sin(p.yaw);
+      const rightX = -Math.cos(p.yaw);
+      const rightZ = Math.sin(p.yaw);
       const dx = (fx * moveY + rightX * moveX) * speed / SHOOTER_HZ;
       const dz = (fz * moveY + rightZ * moveX) * speed / SHOOTER_HZ;
       p.moving = Math.hypot(dx, dz) > 0.001;
@@ -444,7 +406,6 @@ export class ShooterMatch {
       const nextZ = clamp(p.z + dz, -map.halfDepth + 0.6, map.halfDepth - 0.6);
       if (!this.collides(map, nextX, p.z)) p.x = nextX;
       if (!this.collides(map, p.x, nextZ)) p.z = nextZ;
-      if (p.moving && !input.crouch && input.fire) p.pitch = clamp(p.pitch + 0.012, -0.85, 0.65);
     }
 
     for (const seat of [0, 1] as const) {
@@ -452,27 +413,26 @@ export class ShooterMatch {
       const input = this.inputs[seat];
       if (p.respawnTicks > 0) continue;
       if (input.fire && p.reloadTicks === 0 && p.ammo > 0 && this.cooldown[seat] === 0) {
-        const w = SHOOTER_WEAPONS[p.weapon];
-        this.cooldown[seat] = w.interval;
+        this.cooldown[seat] = SHOOTER_WEAPON.interval;
         p.ammo--;
-        this.clips[seat][p.weapon] = p.ammo;
+        this.clips[seat] = p.ammo;
         p.firing = true;
         p.shotAge = 0;
         const target = this.players[1 - seat];
-        const spread = w.spread * (input.aim ? 0.45 : 1) + (p.moving ? w.movingSpread : 0) + this.recoil[seat];
+        const spread = input.aim ? 0 : SHOOTER_WEAPON.spread + (p.moving ? SHOOTER_WEAPON.movingSpread : 0) + this.recoil[seat];
         const shotYaw = p.yaw + (this.random() * 2 - 1) * spread;
         const shotPitch = p.pitch + (this.random() * 2 - 1) * spread;
-        this.recoil[seat] = Math.min(0.16, this.recoil[seat] + w.recoil * (input.aim ? 0.55 : 1));
+        this.recoil[seat] = Math.min(0.16, this.recoil[seat] + SHOOTER_WEAPON.recoil);
         const cp = Math.cos(shotPitch);
         const dir: [number, number, number] = [Math.sin(shotYaw) * cp, Math.sin(shotPitch), Math.cos(shotYaw) * cp];
         const origin: [number, number, number] = [p.x, p.crouch ? 1.25 : 1.55, p.z];
-        const wall = Math.min(...map.obstacles.map((b) => rayBox(origin, dir, b, w.range)));
-        const head = raySphere(origin, dir, [target.x, target.crouch ? 1.45 : 1.7, target.z], 0.24, w.range);
-        const torso = raySphere(origin, dir, [target.x, target.crouch ? 0.9 : 1.05, target.z], 0.43, w.range);
+        const wall = Math.min(...map.obstacles.map((b) => rayBox(origin, dir, b, SHOOTER_WEAPON.range)));
+        const head = raySphere(origin, dir, [target.x, target.crouch ? 1.45 : 1.7, target.z], 0.24, SHOOTER_WEAPON.range);
+        const torso = raySphere(origin, dir, [target.x, target.crouch ? 0.9 : 1.05, target.z], 0.43, SHOOTER_WEAPON.range);
         const headshot = head < torso && head < wall;
         const hit = (headshot || torso < wall) && target.health > 0 && target.respawnTicks === 0;
-        this.events.push({ type: "shot", player: seat, weapon: p.weapon, x: p.x, z: p.z, yaw: shotYaw, pitch: shotPitch, hit });
-        if (hit) attacks.push({ attacker: seat, damage: Math.round(w.damage * (headshot ? w.headMultiplier : 1)), headshot });
+        this.events.push({ type: "shot", player: seat, x: p.x, y: origin[1], z: p.z, yaw: shotYaw, pitch: shotPitch, hit });
+        if (hit) attacks.push({ attacker: seat, damage: Math.round(SHOOTER_WEAPON.damage * (headshot ? SHOOTER_WEAPON.headMultiplier : 1)), headshot });
       }
     }
 

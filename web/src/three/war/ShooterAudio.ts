@@ -24,21 +24,21 @@ export class ShooterAudio {
     if (this.context && this.master) this.master.gain.setTargetAtTime(muted ? 0 : 0.7, this.context.currentTime, 0.04);
   }
 
-  shot(weapon: 0 | 1) {
+  shot() {
     if (!this.context || this.muted || !this.noise) return;
     const t = this.context.currentTime + 0.005;
     const source = this.context.createBufferSource();
     source.buffer = this.noise;
     const filter = this.context.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(weapon === 1 ? 1250 : 2100, t);
-    filter.frequency.exponentialRampToValueAtTime(weapon === 1 ? 240 : 380, t + (weapon === 1 ? 0.18 : 0.11));
+    filter.frequency.setValueAtTime(2100, t);
+    filter.frequency.exponentialRampToValueAtTime(380, t + 0.11);
     const gain = this.context.createGain();
     gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.exponentialRampToValueAtTime(weapon === 1 ? 0.42 : 0.3, t + 0.006);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + (weapon === 1 ? 0.22 : 0.14));
+    gain.gain.exponentialRampToValueAtTime(0.3, t + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
     source.connect(filter).connect(gain).connect(this.master!);
-    source.start(t, Math.random() * 0.7, weapon === 1 ? 0.23 : 0.15);
+    source.start(t, Math.random() * 0.7, 0.15);
   }
 
   hit() {
@@ -56,10 +56,10 @@ export class ShooterAudio {
     osc.stop(t + 0.11);
   }
 
-  reload(weapon: 0 | 1) {
+  reload() {
     if (!this.context || this.muted || !this.master) return;
     const t = this.context.currentTime + 0.005;
-    const sounds = weapon === 1 ? [[0, 940], [0.2, 570], [0.37, 820]] as const : [[0, 1300], [0.18, 780]] as const;
+    const sounds = [[0, 1300], [0.18, 780]] as const;
     for (const [delay, freq] of sounds) {
       const osc = this.context.createOscillator();
       const gain = this.context.createGain();
